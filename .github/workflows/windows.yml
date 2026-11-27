@@ -9,7 +9,7 @@ permissions:
   contents: read
 jobs:
   windows:
-    runs-on: windows-latest
+    runs-on: windows-2025
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -26,25 +26,34 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Syntax check failed' }
           python -m unittest -v test_v19_chat
           if ($LASTEXITCODE -ne 0) { throw 'Regression test failed' }
+      - name: Validate component provisioning syntax
+        shell: pwsh
+        run: |
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path installer/provision.ps1),[ref]$null,[ref]$errors) | Out-Null
+          if ($errors) { throw ($errors | Out-String) }
       - uses: actions/setup-go@v5
         with:
           go-version: '1.26.x'
           cache: false
-      - name: Build existing-V18 test installer
+      - name: Compile standalone launcher and graphical installer
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force installer/payload | Out-Null
-          @('local_translate.py','native_chat.py','native_core.py','chat_send.py','chat_discovery.py','overlay_input.py','chat_echo.py','v19_chat.py','requirements.txt','README.md') | ForEach-Object { Copy-Item -LiteralPath $_ -Destination installer/payload }
           $env:CGO_ENABLED='0'
           $env:GOARCH='amd64'
-          go build -trimpath -o Chat_Translator_Setup_V19.exe installer/main.go
-          if ($LASTEXITCODE -ne 0) { throw 'Go build failed' }
-          (Get-FileHash -Algorithm SHA256 Chat_Translator_Setup_V19.exe).Hash.ToLower() + '  Chat_Translator_Setup_V19.exe' | Set-Content SHA256SUMS.txt
+          go build -trimpath -ldflags '-H=windowsgui' -o installer/ChatTranslator.exe installer/launcher/main.go
+          if ($LASTEXITCODE -ne 0) { throw 'Launcher build failed' }
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe'
+          if (-not (Test-Path $iscc)) { throw 'Inno Setup compiler missing from runner image' }
+          & $iscc installer/setup.iss
+          if ($LASTEXITCODE -ne 0) { throw 'Installer build failed' }
+          if (-not (Test-Path dist/Chat_Translator_Setup_V19.exe)) { throw 'Installer missing' }
+          (Get-FileHash -Algorithm SHA256 dist/Chat_Translator_Setup_V19.exe).Hash.ToLower() + '  Chat_Translator_Setup_V19.exe' | Set-Content dist/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         if: github.event_name != 'pull_request'
         with:
-          name: Chat-Translator-V19-test
+          name: Chat-Translator-V19-graphical-test
           path: |
-            Chat_Translator_Setup_V19.exe
-            SHA256SUMS.txt
+            dist/Chat_Translator_Setup_V19.exe
+            dist/SHA256SUMS.txt
           if-no-files-found: error

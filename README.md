@@ -27,7 +27,7 @@ py -3.11 -m venv .venv
 
 Setup downloads dependencies and models; runtime is intended to operate offline. Close any previous translator instance first. If you already have a working V18 environment, use that environment's Python to run v19_chat.py instead. V19 uses separate settings but shares the existing instance mutex and model resources.
 
-The current unsigned test installer requires an existing V18 installation. It installs to a separate directory and is not a full standalone graphical installer. See [packaging notes](docs/PACKAGING.md).
+The graphical V19 installer supports fresh installations and updates of its own installation, with directory selection, preparation progress, Start menu and optional desktop shortcuts. It preserves offline models and V19 settings; a dedicated runtime avoids overwriting V18. The setup executable requires internet access if required components or models are absent. It is unsigned and intended for testing. See [packaging notes](docs/PACKAGING.md).
 
 Use the V19 entry point only. Historical cloud-bridge and simulated-input code remains in the recovered baseline, but the V19 path uses local translation and disables automated sending. No cloud service credentials, gateway implementation, or native bridge script are included.
 

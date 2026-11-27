@@ -1,9 +1,7 @@
-# Packaging and validation
+# Graphical V19 installer
 
-The current Go installer is an unsigned side-by-side development installer for users with an existing V18 Python 3.11 x64 environment and language models. It checks the installed direct dependencies, creates a separate V19-test directory and uses settings-v19.json. It does not install a new runtime or create shortcuts. A full graphical installer and updater are planned but not implemented.
+The Inno Setup wizard installs per user, supports a fresh installation or an update to its own recognized directory, and creates a Start menu shortcut and an optional desktop shortcut. The finish page can launch the application. Existing V18 files and the previous V19-test folder are not overwritten. The wizard checks offline models and downloads missing models only if necessary, then verifies the required translation directions before replacing application files. Dependency preparation uses a separate local V19 runtime; settings and model data remain on uninstall. If provisioning fails, the user can retry; a partial or backed-up runtime may remain.
 
-The Windows CI workflow uses GitHub-hosted runners only, read-only repository permissions, and no repository secrets. Tests use mocked foreground/translation adapters. Its build artifact is for testing, not an automatically published release.
+The build requires Inno Setup 6.7 and Go. The hosted Windows workflow compiles the launcher and setup and publishes a test artifact only. Inno Setup commercial licensing terms must be reviewed before commercial distribution. The official Python 3.11.9 Windows installer is a fallback only, verified by Authenticode; later 3.11 security fixes are not supplied as official Windows binaries. A maintained runtime migration and full pinned transitive/model licensing audit remain outstanding.
 
-Known direct requirements: Argos Translate 1.11.0 and langdetect 1.0.9. Model provenance, redistribution rights, notices, and all resolved transitive dependencies still require a complete review. No model or dependency binaries are bundled in the installer.
-
-Native Windows game behavior, real inference quality, and live delivery require separate verification. Live delivery remains disabled.
+CI mock tests do not establish native foreground ownership, actual CS2 menu detection, or live gameplay compatibility. A fresh install on a machine with no Python or models, update installation, and actual inference must be validated separately. Live automated message delivery remains disabled.
