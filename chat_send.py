@@ -141,6 +141,13 @@ class Win32Input:
             return True
         self.u.EnumWindows(visit,0)
         return self.executable_path(found[0]) if len(found)==1 else None
+    def foreground_context(self):
+        # Classify one foreground HWND snapshot, not two independent reads.
+        hwnd=self.u.GetForegroundWindow()
+        if not hwnd:return 'none', None
+        if self.pid(hwnd)==os.getpid():return 'own', hwnd
+        if self.game_window(hwnd):return 'game', hwnd
+        return 'other', hwnd
     def foreground_game(self):
         hwnd=self.u.GetForegroundWindow()
         return hwnd if self.game_window(hwnd) else None

@@ -21,11 +21,16 @@ class MockDelivery:
 
 
 class V19ChatWindow(ChatWindow):
+    FOCUS_RETRY_SECONDS = 1.2
+    FOCUS_CLICK_SECONDS = 5.0
+    FOCUS_SETTLE_SECONDS = 0.16
     def __init__(self, root, *args, mock_delivery=None, activity=None, **kwargs):
         self.mock_delivery = mock_delivery
         self.activity = activity or (lambda: None)
         self.overlay_visible = True
         self.focus_generation = 0
+        self.focus_handoff_started = None
+        self.focus_stable_since = None
         self.queued_preview = None
         self.v19_session = None
         super().__init__(root, *args, **kwargs)
@@ -68,6 +73,8 @@ class V19ChatWindow(ChatWindow):
             self.root.withdraw()
 
     def toggle_settings(self):
+        if self.focus_handoff_started is not None or self.game_return is not None:
+            self.leave_chat()
         super().toggle_settings()
         if self.settings_open:
             # Explicit settings access also reveals the overlay for resizing off-game.
@@ -78,21 +85,40 @@ class V19ChatWindow(ChatWindow):
         # Optional trusted local activity provider; unknown is not a menu detection claim.
         return self.activity() not in ('menu', 'textinput', 'settings')
 
+    def foreground_context(self):
+        api = self.input_api
+        if hasattr(api, 'foreground_context'):
+            return api.foreground_context()
+        if api.source_focused(): return 'own', None
+        game = api.foreground_game()
+        return ('game', game) if game else ('other', None)
+
     def poll_focus_key(self):
         if self.closed:
             return
         try:
             api = self.input_api
             if api:
-                game = api.foreground_game()
-                own = api.source_focused()
+                context, hwnd = self.foreground_context()
+                game = hwnd if context == 'game' else None
+                own = context == 'own'
+                handoff = self.focus_handoff_started is not None
+                transient = handoff and context == 'none'
+                if handoff and (context == 'other' or (game and game != self.game_return)):
+                    self.leave_chat(restore=False)
+                    handoff = False
+                if handoff and api.key_down(0x1b):
+                    self.leave_chat(restore=own)
+                    handoff = False
                 if game:
                     identity = (game, api.pid(game)) if hasattr(api, 'pid') else game
                     if self.v19_session is not None and identity != self.v19_session:
                         self.change_draft()
                         self.queued_preview = None
                     self.v19_session = identity
-                if not game and not own:
+                if transient and handoff:
+                    self.channel_pending = None
+                elif not game and not own:
                     self.channel_pending = None
                     if not self.compact.get() or self.game_return is not None:
                         self.leave_chat(restore=False)
@@ -104,7 +130,7 @@ class V19ChatWindow(ChatWindow):
                 elif not self.settings_open:
                     if game:
                         self.show_overlay(True)
-                        if not self.compact.get() and self.focus_job is None:
+                        if not self.compact.get() and self.focus_handoff_started is None:
                             self.leave_chat(restore=False)
                     elif own and self.game_return is not None:
                         self.show_overlay(True)
@@ -143,30 +169,61 @@ class V19ChatWindow(ChatWindow):
         self.focus_generation += 1
         generation = self.focus_generation
         self.game_return = hwnd
+        self.focus_handoff_started = time.monotonic()
+        self.focus_stable_since = None
         self.native_chat_expected = False
         self.show_overlay(True)
         self.set_mode(False)
+        self.root.lift()
         self.root.update_idletasks()
         self.channel_label.configure(state='readonly')
+        self.preview_label.configure(text='Opening chat…')
         self.request_composer_focus(hwnd)
         self.focus_job = self.root.after(40, lambda: self.verify_composer_focus(generation))
 
-    def verify_composer_focus(self, generation, attempt=0):
+    def verify_composer_focus(self, generation):
         if generation != self.focus_generation or self.closed or self.compact.get():
             return
         self.focus_job = None
-        if self.composer_focused():
-            self.status.set('Chat keyboard focus acquired')
+        if self.focus_handoff_started is None:
             return
-        if attempt < 4 and self.game_return and (self.chat_foreground() or self.input_api.foreground_game() == self.game_return):
-            self.request_composer_focus(self.game_return)
-            self.focus_job = self.root.after(60, lambda: self.verify_composer_focus(generation, attempt+1))
+        context, hwnd = self.foreground_context()
+        if context == 'other' or (context == 'game' and hwnd != self.game_return):
+            self.leave_chat(restore=False)
+            return
+        now = time.monotonic()
+        elapsed = now - self.focus_handoff_started
+        if self.composer_focused():
+            if self.focus_stable_since is None:
+                self.focus_stable_since = now
+            if now - self.focus_stable_since >= self.FOCUS_SETTLE_SECONDS:
+                self.focus_handoff_started = None
+                self.focus_stable_since = None
+                self.status.set('Chat keyboard focus acquired')
+                if self.preview is None:
+                    self.preview_label.configure(text='Enter to translate · Esc to return')
+                return
         else:
-            self.status.set('Windows refused chat focus — draft preserved')
+            self.focus_stable_since = None
+            if elapsed < self.FOCUS_RETRY_SECONDS and context in ('own', 'game'):
+                self.request_composer_focus(self.game_return)
+            elif elapsed >= self.FOCUS_RETRY_SECONDS:
+                self.preview_label.configure(text='Click the message field to write · Esc to cancel')
+                self.status.set('Windows has not granted keyboard focus — click the message field')
+        if elapsed >= self.FOCUS_RETRY_SECONDS + self.FOCUS_CLICK_SECONDS:
             self.leave_chat()
+            message = 'Chat focus unavailable — press Y/U to retry'
+            self.status.set(message)
+            self.pending_label.configure(text=message)
+            self.notice_until = now + 3
+            self.layout()
+            return
+        self.focus_job = self.root.after(60, lambda: self.verify_composer_focus(generation))
 
     def leave_chat(self, event=None, close_active_native=False, restore=True):
         self.focus_generation += 1
+        self.focus_handoff_started = None
+        self.focus_stable_since = None
         self.cancel_focus_check()
         hwnd = self.game_return
         self.game_return = None

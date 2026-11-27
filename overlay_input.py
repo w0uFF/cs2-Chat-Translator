@@ -22,5 +22,8 @@ def set_clickthrough(root, enabled, noactivate=False):
     if style!=new:
         C.set_last_error(0);result=put(hwnd,-20,new)
         if result==0 and C.get_last_error():return False
+        # Refresh cached extended window styles without activating the window.
+        pos=u.SetWindowPos;pos.argtypes=[W.HWND,W.HWND,C.c_int,C.c_int,C.c_int,C.c_int,W.UINT];pos.restype=W.BOOL
+        if not pos(hwnd,None,0,0,0,0,0x0001|0x0002|0x0004|0x0010|0x0020|0x0200):return False
     actual=get(hwnd,-20)
     return bool(actual&0x20)==bool(enabled) and bool(actual&0x08000000)==bool(noactivate)

@@ -30,12 +30,17 @@ class Input:
         self.fail = False
         self.restores = 0
         self.owner = 1
+        self.attempts = 0
+        self.defer_attempts = 0
     def foreground_game(self): return self.fg if self.fg == 42 else None
     def source_focused(self): return self.fg == 1
     def chat_focused(self, root): return self.source_focused()
     def entry_focused(self, root, entry): return self.source_focused() and root.focus_lastfor() == entry
+    def foreground_context(self):
+        return {42:('game',42),1:('own',1),0:('none',None)}.get(self.fg,('other',self.fg))
     def activate_chat(self, root):
-        if not self.fail: self.fg = 1
+        self.attempts += 1
+        if not self.fail and self.attempts > self.defer_attempts: self.fg = 1
         return self.source_focused()
     def key_down(self, k): return k in self.keys
     def focus_game(self, hwnd):
@@ -195,9 +200,56 @@ class Gui(unittest.TestCase):
         self.assertTrue(self.ui.compact.get())
         self.assertEqual(self.api.fg, 42)
     def test_failed_activation(self):
-        self.api.fail = True; self.press('Y'); self.pump(.4)
+        self.ui.FOCUS_RETRY_SECONDS=.15; self.ui.FOCUS_CLICK_SECONDS=.15
+        self.api.fail = True; self.press('Y'); self.pump(.45)
         self.assertTrue(self.ui.compact.get())
         self.assertEqual(self.api.fg, 42)
+    def test_y_and_u_wait_for_delayed_activation(self):
+        for key in ('Y','U'):
+            self.api.defer_attempts=self.api.attempts+4
+            self.press(key)
+            self.assertFalse(self.ui.compact.get())
+            self.pump(.65)
+            self.assertTrue(self.ui.composer_focused())
+            self.assertFalse(self.ui.compact.get())
+            self.assertIsNone(self.ui.focus_handoff_started)
+            self.ui.leave_chat()
+            self.assertEqual(self.api.fg,42)
+
+    def test_transient_missing_foreground_does_not_close_composer(self):
+        self.api.fail=True
+        self.press('Y')
+        self.api.fg=0;self.pump(.15)
+        self.assertFalse(self.ui.compact.get())
+        self.api.fail=False;self.api.fg=42;self.pump(.5)
+        self.assertTrue(self.ui.composer_focused())
+        self.assertFalse(self.ui.compact.get())
+
+    def test_external_foreground_cancels_pending_handoff(self):
+        self.api.fail=True;self.press('U')
+        self.ui.draft.set('preserve me')
+        self.api.fg=99;self.pump(.15)
+        self.assertTrue(self.ui.compact.get())
+        self.assertEqual(self.ui.draft.get(),'preserve me')
+        self.assertIsNone(self.ui.focus_handoff_started)
+        attempts=self.api.attempts
+        self.pump(.2)
+        self.assertEqual(self.api.attempts,attempts)
+        self.assertEqual(self.api.fg,99)
+
+    def test_click_fallback_and_escape(self):
+        self.ui.FOCUS_RETRY_SECONDS=.15
+        self.api.fail=True;self.press('Y');self.pump(.3)
+        self.assertFalse(self.ui.compact.get())
+        self.assertIn('Click',self.ui.preview_label.cget('text'))
+        attempts=self.api.attempts
+        self.pump(.15)
+        self.assertEqual(self.api.attempts,attempts)
+        self.api.keys.add(0x1b);self.pump(.1)
+        self.api.keys.clear()
+        self.assertTrue(self.ui.compact.get())
+        self.assertEqual(self.api.fg,42)
+
     def test_session_change_discards_stale_mock(self):
         self.press('Y'); self.ui.draft.set('bonjour'); self.ui.enter_draft()
         self.assertTrue(self.bridge.started.wait(.5))
