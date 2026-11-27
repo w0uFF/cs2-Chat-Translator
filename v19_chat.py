@@ -1,0 +1,252 @@
+"""V19 standalone overlay: no automated native input or live command delivery."""
+import time
+import os
+from pathlib import Path
+import tkinter as tk
+from tkinter import ttk
+from chat_discovery import HOTKEYS
+from native_chat import ChatWindow
+from overlay_input import set_clickthrough
+
+
+class MockDelivery:
+    """In-process test sink only; never connects to a game or executes commands."""
+    def __init__(self):
+        self.records = []
+
+    def submit(self, mode, text):
+        if mode not in ('all', 'team', 'console') or not text.strip():
+            raise ValueError('Invalid message')
+        self.records.append((mode, text))
+
+
+class V19ChatWindow(ChatWindow):
+    def __init__(self, root, *args, mock_delivery=None, activity=None, **kwargs):
+        self.mock_delivery = mock_delivery
+        self.activity = activity or (lambda: None)
+        self.overlay_visible = True
+        self.focus_generation = 0
+        self.queued_preview = None
+        self.v19_session = None
+        super().__init__(root, *args, **kwargs)
+        self.sender = None
+        self.auto_send.set(False)
+        for widget in self.config.winfo_children():
+            for child in widget.winfo_children():
+                if isinstance(child, ttk.Checkbutton) and child.cget('text') == 'Send to CS2 on Enter':
+                    child.configure(text='Automatic delivery unavailable', state='disabled')
+        if not self.local_mode:
+            self.close()
+            raise ValueError('V19 requires the offline translation engine')
+        if mock_delivery is not None:
+            self.channel_label.configure(values=['All Chat', 'Team Chat', 'Console (mock)'])
+        self.refresh_binding_help()
+        self.update_mouse_mode()
+
+    def refresh_binding_help(self):
+        self.binding_help.configure(text=f'Reserve {self.all_key.get()} / {self.team_key.get()} for the translator. Rebind native CS2 chat separately in game settings. Enter translates and returns; copy the result for manual delivery.')
+
+    def change_send_mode(self):
+        self.auto_send.set(False)
+        self.status.set('Live automated delivery is unavailable in V19')
+        self.save_settings()
+
+    def update_mouse_mode(self):
+        if self.supports_mouse_passthrough:
+            passive = self.compact.get() and not (self.settings_open and not self.position_locked.get())
+            if not set_clickthrough(self.root, passive, noactivate=passive):
+                self.status.set('Overlay window style could not be verified')
+
+    def show_overlay(self, visible):
+        if visible == self.overlay_visible:
+            return
+        self.overlay_visible = visible
+        if visible:
+            self.update_mouse_mode()
+            self.root.deiconify()
+        else:
+            self.root.withdraw()
+
+    def toggle_settings(self):
+        super().toggle_settings()
+        if self.settings_open:
+            # Explicit settings access also reveals the overlay for resizing off-game.
+            self.show_overlay(True)
+            self.layout()
+
+    def allowed(self):
+        # Optional trusted local activity provider; unknown is not a menu detection claim.
+        return self.activity() not in ('menu', 'textinput', 'settings')
+
+    def poll_focus_key(self):
+        if self.closed:
+            return
+        try:
+            api = self.input_api
+            if api:
+                game = api.foreground_game()
+                own = api.source_focused()
+                if game:
+                    identity = (game, api.pid(game)) if hasattr(api, 'pid') else game
+                    if self.v19_session is not None and identity != self.v19_session:
+                        self.change_draft()
+                        self.queued_preview = None
+                    self.v19_session = identity
+                if not game and not own:
+                    self.channel_pending = None
+                    if not self.compact.get() or self.game_return is not None:
+                        self.leave_chat(restore=False)
+                    self.show_overlay(False)
+                    if self.settings_open:
+                        self.settings_window.withdraw()
+                        self.settings_open = False
+                        self.settings_return = None
+                elif not self.settings_open:
+                    if game:
+                        self.show_overlay(True)
+                        if not self.compact.get() and self.focus_job is None:
+                            self.leave_chat(restore=False)
+                    elif own and self.game_return is not None:
+                        self.show_overlay(True)
+                settings_hit = self.settings_edge.update(0x78, api.key_down(0x78))
+                global_hit = self.settings_global_edge.update(0x78, api.key_down(0x78) and api.key_down(17) and api.key_down(18))
+                if global_hit or (settings_hit and (game or own)):
+                    self.toggle_settings()
+                allowed = bool(game and self.allowed() and self.compact.get() and not self.settings_open)
+                dual = self.dual_keys.get() and self.bindings_valid()
+                if not allowed or not dual:
+                    self.channel_pending = None
+                for ch, var in [('all', self.all_key), ('team', self.team_key)]:
+                    vk = HOTKEYS.get(var.get()) if dual else None
+                    down = bool(vk and api.key_down(vk))
+                    if self.channel_edges[ch].update(vk, down) and allowed and dual:
+                        self.channel_pending = (ch, vk, game)
+                    if self.channel_pending and self.channel_pending[:2] == (ch, vk) and not down:
+                        pending = self.channel_pending
+                        self.channel_pending = None
+                        if allowed and game == pending[2] and api.foreground_game() == game:
+                            self.channel.set('All Chat' if ch == 'all' else 'Team Chat')
+                            self.open_composer(game)
+                            allowed = False
+                if self.channel_pending and self.channel_pending[2] != game:
+                    self.channel_pending = None
+        except (OSError, tk.TclError):
+            self.channel_pending = None
+        finally:
+            if not self.closed:
+                self.hotkey_job = self.root.after(30, self.poll_focus_key)
+
+    def open_composer(self, hwnd):
+        if not self.input_api or self.input_api.foreground_game() != hwnd or not self.allowed():
+            return
+        self.cancel_focus_check()
+        self.focus_generation += 1
+        generation = self.focus_generation
+        self.game_return = hwnd
+        self.native_chat_expected = False
+        self.show_overlay(True)
+        self.set_mode(False)
+        self.root.update_idletasks()
+        self.channel_label.configure(state='readonly')
+        self.request_composer_focus(hwnd)
+        self.focus_job = self.root.after(40, lambda: self.verify_composer_focus(generation))
+
+    def verify_composer_focus(self, generation, attempt=0):
+        if generation != self.focus_generation or self.closed or self.compact.get():
+            return
+        self.focus_job = None
+        if self.composer_focused():
+            self.status.set('Chat keyboard focus acquired')
+            return
+        if attempt < 4 and self.game_return and (self.chat_foreground() or self.input_api.foreground_game() == self.game_return):
+            self.request_composer_focus(self.game_return)
+            self.focus_job = self.root.after(60, lambda: self.verify_composer_focus(generation, attempt+1))
+        else:
+            self.status.set('Windows refused chat focus — draft preserved')
+            self.leave_chat()
+
+    def leave_chat(self, event=None, close_active_native=False, restore=True):
+        self.focus_generation += 1
+        self.cancel_focus_check()
+        hwnd = self.game_return
+        self.game_return = None
+        self.native_chat_expected = False
+        if not self.compact.get():
+            self.set_mode(True)
+        if restore and hwnd and self.input_api and self.input_api.source_focused():
+            self.input_api.focus_game(hwnd)
+            if not self.input_api.is_game_focused(hwnd):
+                self.status.set('Windows refused focus restoration — select CS2 manually')
+        return 'break'
+
+    def enter_draft(self, event=None):
+        if not self.composer_focused():
+            return 'break'
+        text = self.draft.get().strip()
+        if not text:
+            return self.leave_chat()
+        mode = self.channel.get()
+        if mode == 'Console (mock)':
+            if self.mock_delivery is not None:
+                self.mock_delivery.submit('console', text)
+                self.status.set('Mock console recorded — not executed')
+            return self.leave_chat()
+        self.change_draft()
+        self.queued_preview = None
+        if len(text.encode('utf-16-le'))//2 > 400 or not self.opt.get():
+            self.status.set('Enable translation and enter 1–400 characters — draft preserved')
+        elif self.enqueue(('draft', 0, self.draft_epoch, text, self.code(self.send), self.write_source())):
+            self.queued_preview = (self.draft_epoch, 'all' if mode == 'All Chat' else 'team', self.v19_session)
+            self.status.set('Translating in background…')
+        else:
+            self.status.set('Translator busy — draft preserved')
+        self.leave_chat()
+        return 'break'
+
+    def close(self):
+        if not self.closed:
+            self.leave_chat()
+        super().close()
+
+    def tick(self):
+        super().tick()
+        if self.closed or self.queued_preview is None:
+            return
+        epoch, mode, session = self.queued_preview
+        if epoch != self.draft_epoch or session != self.v19_session:
+            self.queued_preview = None
+            return
+        if self.preview is None:
+            return
+        self.queued_preview = None
+        if self.preview['status'] in ('translated', 'original'):
+            if self.mock_delivery is not None:
+                self.mock_delivery.submit(mode, self.preview['display'])
+            msg = 'Translation ready — reopen and Copy; no message sent'
+        else:
+            msg = 'Translation failed — draft preserved'
+        self.status.set(msg)
+        self.pending_label.configure(text=msg)
+        self.notice_until = time.monotonic() + 4
+        if self.compact.get():
+            self.layout()
+
+
+def main():
+    import argparse
+    import native_chat
+    import local_translate
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--mock-development', action='store_true')
+    args = parser.parse_args()
+    mock = MockDelivery() if args.mock_development else None
+    settings_path = Path(os.getenv("LOCALAPPDATA", str(Path.home()))) / "MultilingualChatPilot" / "settings-v19.json"
+    native_chat.ChatWindow = lambda *a, **kw: V19ChatWindow(*a, settings_path=settings_path, mock_delivery=mock, **kw)
+    # Existing offline initialization, mutex and model engine remain unchanged.
+    import sys
+    sys.argv = [sys.argv[0]]
+    local_translate.main()
+
+
+if __name__ == '__main__':
+    main()

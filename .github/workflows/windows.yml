@@ -1,0 +1,50 @@
+name: Translator Windows validation
+on:
+  push:
+    branches: [main, 'dev/**']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          architecture: x64
+      - name: Syntax and mock foreground regression tests
+        shell: pwsh
+        run: |
+          python -m compileall -q .
+          if ($LASTEXITCODE -ne 0) { throw 'Syntax check failed' }
+          python -m unittest -v test_v19_chat
+          if ($LASTEXITCODE -ne 0) { throw 'Regression test failed' }
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+          cache: false
+      - name: Build existing-V18 test installer
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force installer/payload | Out-Null
+          @('local_translate.py','native_chat.py','native_core.py','chat_send.py','chat_discovery.py','overlay_input.py','chat_echo.py','v19_chat.py','requirements.txt','README.md') | ForEach-Object { Copy-Item -LiteralPath $_ -Destination installer/payload }
+          $env:CGO_ENABLED='0'
+          $env:GOARCH='amd64'
+          go build -trimpath -o Chat_Translator_Setup_V19.exe installer/main.go
+          if ($LASTEXITCODE -ne 0) { throw 'Go build failed' }
+          (Get-FileHash -Algorithm SHA256 Chat_Translator_Setup_V19.exe).Hash.ToLower() + '  Chat_Translator_Setup_V19.exe' | Set-Content SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        if: github.event_name != 'pull_request'
+        with:
+          name: Chat-Translator-V19-test
+          path: |
+            Chat_Translator_Setup_V19.exe
+            SHA256SUMS.txt
+          if-no-files-found: error

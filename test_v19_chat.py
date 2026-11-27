@@ -1,0 +1,209 @@
+"""Exercise the real V18 UI subclass with mock foreground and translation."""
+import tempfile
+import time
+import threading
+import tkinter as tk
+import unittest
+from pathlib import Path
+from v19_chat import MockDelivery, V19ChatWindow
+
+
+class Bridge:
+    local = True
+    def __init__(self):
+        self.started = threading.Event()
+        self.release = threading.Event()
+    def translate(self, text, target, **kwargs):
+        self.started.set()
+        self.release.wait(2)
+        return {'status': 'translated', 'display': 'Translated: '+text, 'source': 'fr'}
+    def close(self):
+        self.release.set()
+
+
+class Input:
+    def __init__(self):
+        self.fg = 42
+        self.keys = set()
+        self.fail = False
+        self.restores = 0
+        self.owner = 1
+    def foreground_game(self): return self.fg if self.fg == 42 else None
+    def source_focused(self): return self.fg == 1
+    def chat_focused(self, root): return self.source_focused()
+    def entry_focused(self, root, entry): return self.source_focused() and root.focus_get() == entry
+    def activate_chat(self, root):
+        if not self.fail: self.fg = 1
+        return self.source_focused()
+    def key_down(self, k): return k in self.keys
+    def focus_game(self, hwnd):
+        self.restores += 1
+        self.fg = hwnd
+        return True
+    def is_game_focused(self, hwnd): return self.fg == hwnd
+    def pid(self, hwnd): return self.owner
+    def game_executable(self): return None
+
+
+class Gui(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = tk.Tk()
+        self.api = Input()
+        self.bridge = Bridge()
+        self.mock = MockDelivery()
+        self.activity = None
+        self.ui = V19ChatWindow(self.root, settings_path=Path(self.tmp.name)/'settings.json', bridge=self.bridge, input_api=self.api, mock_delivery=self.mock, activity=lambda: self.activity)
+        self.ui.read.set('French')
+        self.root.update()
+        self.ui.dual_keys.set(True)
+        self.pump(.08)
+    def tearDown(self):
+        self.bridge.release.set()
+        self.ui.close()
+        self.tmp.cleanup()
+    def pump(self, sec):
+        end = time.monotonic()+sec
+        while time.monotonic()<end:
+            self.root.update()
+            time.sleep(.005)
+    def press(self, key):
+        self.api.keys.add(ord(key)); self.pump(.07)
+        self.api.keys.clear(); self.pump(.12)
+    def test_layout_reset_recovers_small_window_and_preserves_preferences(self):
+        from native_core import Settings
+        self.ui.read.set('French')
+        self.ui.alpha.set(70)
+        self.ui.draft.set('keep this draft')
+        self.ui.settings_open = True
+        self.ui.position_locked.set(False)
+        self.ui.chat_height = 120
+        self.root.geometry('420x120+40+80')
+        self.root.update_idletasks()
+        self.ui.layout()
+        self.root.update_idletasks()
+        self.assertTrue(self.ui.footer.winfo_ismapped())
+        self.ui.reset_chat_layout()
+        self.assertEqual(self.root.winfo_width(), 550)
+        self.assertEqual(self.ui.chat_height, 420)
+        saved = Settings.load(self.ui.path)
+        self.assertEqual(saved.geometry, Settings().geometry)
+        self.assertEqual(saved.read, 'fr')
+        self.assertEqual(saved.opacity, 70)
+        self.assertFalse(saved.position_locked)
+        self.assertEqual(self.ui.draft.get(), 'keep this draft')
+
+    def test_drag_shrink_then_grow_at_minimum(self):
+        self.ui.settings_open=True
+        self.ui.position_locked.set(False)
+        self.ui.layout();self.root.update_idletasks()
+        grip=self.ui.resize_grip
+        def drag(dx,dy):
+            x=grip.winfo_rootx()+grip.winfo_width()//2
+            y=grip.winfo_rooty()+grip.winfo_height()//2
+            self.assertIs(self.root.winfo_containing(x,y),grip)
+            grip.event_generate('<ButtonPress-1>',rootx=x,rooty=y)
+            grip.event_generate('<B1-Motion>',rootx=x+dx,rooty=y+dy)
+            self.root.update_idletasks()
+            grip.event_generate('<ButtonRelease-1>',rootx=x+dx,rooty=y+dy)
+            self.root.update_idletasks()
+        drag(-2000,-2000)
+        w,h=self.ui.minimum_chat_size()
+        self.assertEqual((self.root.winfo_width(),self.root.winfo_height()),(w,h))
+        self.assertTrue(grip.winfo_ismapped())
+        drag(100,100)
+        self.assertEqual((self.root.winfo_width(),self.root.winfo_height()),(w+100,h+100))
+        self.assertIsNone(self.ui.resizing)
+
+    def test_separate_reset_controls_preserve_other_axis(self):
+        from native_core import Settings
+        self.ui.chat_height=260
+        self.root.geometry('700x260+130+140');self.root.update_idletasks()
+        self.ui.reset_chat_position()
+        self.assertEqual(Settings.load(self.ui.path).geometry,'700x260+40+80')
+        self.root.geometry('+130+140');self.root.update_idletasks()
+        self.ui.reset_chat_size()
+        self.assertEqual(Settings.load(self.ui.path).geometry,'550x420+130+140')
+
+    def test_recover_saved_undersized_geometry_on_restart(self):
+        from native_core import Settings
+        path=self.ui.path
+        self.ui.close()
+        Settings(geometry='300x120+130+140',position_locked=False,read='fr',opacity=70).save(path)
+        self.root=tk.Tk();self.bridge=Bridge()
+        self.ui=V19ChatWindow(self.root,settings_path=path,bridge=self.bridge,input_api=self.api,mock_delivery=self.mock)
+        self.root.update_idletasks()
+        self.assertEqual(Settings.load(path).geometry,'550x420+130+140')
+        self.assertFalse(self.ui.position_locked.get())
+        self.assertEqual(self.ui.read.get(),'French')
+        self.assertEqual(self.ui.alpha.get(),70)
+
+    def test_settings_reveals_hidden_overlay_for_resize(self):
+        self.ui.show_overlay(False)
+        self.ui.toggle_settings();self.root.update_idletasks()
+        self.assertTrue(self.ui.overlay_visible)
+        self.assertTrue(self.ui.settings_open)
+        self.ui.position_locked.set(False);self.ui.change_lock()
+        self.root.update_idletasks()
+        self.assertTrue(self.ui.resize_grip.winfo_ismapped())
+
+    def test_first_use_and_own_foreground(self):
+        self.press('Y')
+        self.assertEqual(self.api.fg, 1)
+        self.assertTrue(self.ui.composer_focused())
+        self.assertFalse(self.ui.compact.get())
+        self.pump(.10)
+        self.assertFalse(self.ui.compact.get())
+        self.ui.leave_chat()
+        self.assertEqual(self.api.fg, 42)
+        self.press('U')
+        self.assertEqual(self.ui.channel.get(), 'Team Chat')
+        self.assertTrue(self.ui.composer_focused())
+    def test_background_translation_and_literal_mock(self):
+        self.press('U'); self.ui.draft.set('Bonjour; "test"')
+        self.ui.enter_draft()
+        self.assertEqual(self.api.fg, 42)
+        self.assertTrue(self.ui.compact.get())
+        self.assertTrue(self.bridge.started.wait(.5))
+        self.assertEqual(self.mock.records, [])
+        self.bridge.release.set(); self.pump(.2)
+        self.assertEqual(self.mock.records, [('team', 'Translated: Bonjour; "test"')])
+        self.assertEqual(self.api.fg, 42)
+    def test_alt_tab_preserves_draft(self):
+        self.press('Y'); self.ui.draft.set('draft')
+        self.api.fg = 99; self.pump(.10)
+        self.assertTrue(self.ui.compact.get())
+        self.assertFalse(self.ui.overlay_visible)
+        self.assertEqual(self.ui.draft.get(), 'draft')
+        self.press('U'); self.assertEqual(self.api.fg, 99)
+        self.api.fg = 42; self.pump(.10)
+        self.assertTrue(self.ui.overlay_visible)
+        self.assertTrue(self.ui.compact.get())
+    def test_menu_provider(self):
+        self.activity = 'menu'; self.press('Y')
+        self.assertTrue(self.ui.compact.get())
+        self.assertEqual(self.api.fg, 42)
+    def test_failed_activation(self):
+        self.api.fail = True; self.press('Y'); self.pump(.4)
+        self.assertTrue(self.ui.compact.get())
+        self.assertEqual(self.api.fg, 42)
+    def test_session_change_discards_stale_mock(self):
+        self.press('Y'); self.ui.draft.set('bonjour'); self.ui.enter_draft()
+        self.assertTrue(self.bridge.started.wait(.5))
+        self.api.owner = 2; self.pump(.1)
+        self.bridge.release.set(); self.pump(.2)
+        self.assertEqual(self.mock.records, [])
+    def test_console_mock_only(self):
+        self.press('Y'); self.ui.channel.set('Console (mock)'); self.ui.draft.set('echo test')
+        self.ui.enter_draft()
+        self.assertEqual(self.mock.records, [('console', 'echo test')])
+        self.assertEqual(self.api.fg, 42)
+    def test_standard_no_delivery(self):
+        self.ui.mock_delivery = None
+        self.press('Y'); self.ui.draft.set('bonjour'); self.ui.enter_draft()
+        self.assertTrue(self.bridge.started.wait(.5)); self.bridge.release.set(); self.pump(.2)
+        self.assertEqual(self.mock.records, [])
+        self.assertIsNone(self.ui.sender)
+        self.assertEqual(self.ui.preview['status'], 'translated')
+
+if __name__ == '__main__': unittest.main()
