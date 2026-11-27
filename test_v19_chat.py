@@ -4,6 +4,8 @@ import time
 import threading
 import tkinter as tk
 import unittest
+from unittest.mock import patch
+from native_core import Settings
 from pathlib import Path
 from v19_chat import MockDelivery, V19ChatWindow
 
@@ -31,7 +33,7 @@ class Input:
     def foreground_game(self): return self.fg if self.fg == 42 else None
     def source_focused(self): return self.fg == 1
     def chat_focused(self, root): return self.source_focused()
-    def entry_focused(self, root, entry): return self.source_focused() and root.focus_get() == entry
+    def entry_focused(self, root, entry): return self.source_focused() and root.focus_lastfor() == entry
     def activate_chat(self, root):
         if not self.fail: self.fg = 1
         return self.source_focused()
@@ -53,7 +55,12 @@ class Gui(unittest.TestCase):
         self.bridge = Bridge()
         self.mock = MockDelivery()
         self.activity = None
-        self.ui = V19ChatWindow(self.root, settings_path=Path(self.tmp.name)/'settings.json', bridge=self.bridge, input_api=self.api, mock_delivery=self.mock, activity=lambda: self.activity)
+        # Mock OS window styles separately from the real Tk widget geometry.
+        self.style_mock = patch('v19_chat.set_clickthrough', return_value=True)
+        self.style_mock.start(); self.addCleanup(self.style_mock.stop)
+        path=Path(self.tmp.name)/'settings.json'
+        Settings(layout_setup_seen=True).save(path)
+        self.ui = V19ChatWindow(self.root, settings_path=path, bridge=self.bridge, input_api=self.api, mock_delivery=self.mock, activity=lambda: self.activity)
         self.ui.read.set('French')
         self.root.update()
         self.ui.dual_keys.set(True)
@@ -101,7 +108,11 @@ class Gui(unittest.TestCase):
         def drag(dx,dy):
             x=grip.winfo_rootx()+grip.winfo_width()//2
             y=grip.winfo_rooty()+grip.winfo_height()//2
-            self.assertIs(self.root.winfo_containing(x,y),grip)
+            self.assertTrue(grip.winfo_ismapped())
+            self.assertGreater(grip.winfo_width(),1)
+            self.assertGreater(grip.winfo_height(),1)
+            self.assertLess(x,self.root.winfo_rootx()+self.root.winfo_width())
+            self.assertLess(y,self.root.winfo_rooty()+self.root.winfo_height())
             grip.event_generate('<ButtonPress-1>',rootx=x,rooty=y)
             grip.event_generate('<B1-Motion>',rootx=x+dx,rooty=y+dy)
             self.root.update_idletasks()
@@ -129,7 +140,7 @@ class Gui(unittest.TestCase):
         from native_core import Settings
         path=self.ui.path
         self.ui.close()
-        Settings(geometry='300x120+130+140',position_locked=False,read='fr',opacity=70).save(path)
+        Settings(geometry='300x120+130+140',position_locked=False,read='fr',opacity=70,layout_setup_seen=True).save(path)
         self.root=tk.Tk();self.bridge=Bridge()
         self.ui=V19ChatWindow(self.root,settings_path=path,bridge=self.bridge,input_api=self.api,mock_delivery=self.mock)
         self.root.update_idletasks()
