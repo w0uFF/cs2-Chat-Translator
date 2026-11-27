@@ -59,7 +59,7 @@ class Gui(unittest.TestCase):
         self.style_mock = patch('v19_chat.set_clickthrough', return_value=True)
         self.style_mock.start(); self.addCleanup(self.style_mock.stop)
         path=Path(self.tmp.name)/'settings.json'
-        Settings(layout_setup_seen=True).save(path)
+        Settings(layout_setup_seen=True,chat_keys_v7=True,chat_keys_v11=True,local_configured=True,dual_keys=True).save(path)
         self.ui = V19ChatWindow(self.root, settings_path=path, bridge=self.bridge, input_api=self.api, mock_delivery=self.mock, activity=lambda: self.activity)
         self.ui.read.set('French')
         self.root.update()
@@ -115,9 +115,9 @@ class Gui(unittest.TestCase):
             self.assertLess(y,self.root.winfo_rooty()+self.root.winfo_height())
             grip.event_generate('<ButtonPress-1>',rootx=x,rooty=y)
             grip.event_generate('<B1-Motion>',rootx=x+dx,rooty=y+dy)
-            self.root.update_idletasks()
+            self.pump(.1)
             grip.event_generate('<ButtonRelease-1>',rootx=x+dx,rooty=y+dy)
-            self.root.update_idletasks()
+            self.pump(.1)
         drag(-2000,-2000)
         w,h=self.ui.minimum_chat_size()
         self.assertEqual((self.root.winfo_width(),self.root.winfo_height()),(w,h))
@@ -140,7 +140,7 @@ class Gui(unittest.TestCase):
         from native_core import Settings
         path=self.ui.path
         self.ui.close()
-        Settings(geometry='300x120+130+140',position_locked=False,read='fr',opacity=70,layout_setup_seen=True).save(path)
+        Settings(geometry='300x120+130+140',position_locked=False,read='fr',opacity=70,layout_setup_seen=True,chat_keys_v7=True,chat_keys_v11=True,local_configured=True,dual_keys=True).save(path)
         self.root=tk.Tk();self.bridge=Bridge()
         self.ui=V19ChatWindow(self.root,settings_path=path,bridge=self.bridge,input_api=self.api,mock_delivery=self.mock)
         self.root.update_idletasks()
