@@ -1,5 +1,5 @@
 #define AppName "CS2 Chat Translator"
-#define AppVersion "19.1"
+#define AppVersion "19.2"
 [Setup]
 AppId={{E5F9EF21-42D3-4DFC-AB45-F54F63917E20}
 AppName={#AppName}
@@ -46,6 +46,7 @@ Source: "..\overlay_input.py"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\chat_echo.py"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\v19_chat.py"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\windows_hotkeys.py"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\native_cfg_delivery.py"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\requirements.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "ChatTranslator.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "install-marker.txt"; DestDir: "{app}"; Flags: ignoreversion

@@ -7,11 +7,11 @@ Standalone Windows desktop overlay for local multilingual chat translation. V19 
 - Local Argos Translate 1.11.0 with langdetect 1.0.9.
 - Read-only discovery of the game's ordinary console log.
 - Y/U shortcuts for all/team translation composition, passive overlay, and draft preservation.
-- Enter queues translation and requests focus restoration without waiting for inference. Copy the completed result for manual delivery.
+- Enter queues translation and requests focus restoration without waiting for inference. Copy the completed result for manual delivery, or use the opt-in native F10 practice-session test.
 - Separate reset controls for window size and position; automatic recovery from undersized saved geometry and minimum size constraints.
 - F9 in game or Ctrl+Alt+F9 opens settings.
 
-Automatic message delivery is disabled in the V19 entry point. The optional mock development mode records commands in memory only, never executes them. No live external console connection exists. Reserve Y/U for the translator and rebind native game chat separately. On Windows, these shortcuts are registered with the OS only while CS2 is detected in the foreground and Read mode is active; registration is removed before writing, when leaving the game, or entering settings. Registration failures fall back to passive detection. A foreground transition may take one polling interval (30 ms) to disarm, and Windows may still decline activation. Real game menu detection and same-process match detection remain incomplete.
+Automatic message delivery is disabled in the V19 entry point. The optional user-triggered native configuration test is described in [native delivery](docs/NATIVE_DELIVERY.md). The optional mock development mode records commands in memory only, never executes them. No live external console connection exists. Reserve Y/U for the translator and rebind native game chat separately. On Windows, these shortcuts are registered with the OS only while CS2 is detected in the foreground and Read mode is active; registration is removed before writing, when leaving the game, or entering settings. Registration failures fall back to passive detection. A foreground transition may take one polling interval (30 ms) to disarm, and Windows may still decline activation. Real game menu detection and same-process match detection remain incomplete.
 
 ## Run from source (Windows, Python 3.11 x64)
 
@@ -35,7 +35,7 @@ Use the V19 entry point only. Historical cloud-bridge and simulated-input code r
 
 ```powershell
 python -m compileall -q .
-python -m unittest -v test_v19_chat
+python -m unittest -v test_v19_chat test_native_cfg_delivery
 ```
 
 On Linux use `xvfb-run -a python -m unittest -v test_v19_chat`. These GUI regression tests mock foreground ownership and translation responses. They do not establish real inference quality, native Windows game focus, or matchmaking compatibility.

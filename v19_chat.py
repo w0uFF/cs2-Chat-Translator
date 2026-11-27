@@ -1,12 +1,13 @@
-"""V19 standalone overlay: no automated native input or live command delivery."""
+"""V19 standalone overlay with optional user-triggered native chat test."""
 import time
 import os
 from pathlib import Path
 import tkinter as tk
-from tkinter import ttk
+from tkinter import ttk, messagebox
 from chat_discovery import HOTKEYS
 from native_chat import ChatWindow
 from overlay_input import set_clickthrough
+from native_cfg_delivery import NativeConfigDelivery, BIND, SEND_KEY
 
 
 class MockDelivery:
@@ -26,6 +27,9 @@ class V19ChatWindow(ChatWindow):
     FOCUS_SETTLE_SECONDS = 0.16
     def __init__(self, root, *args, mock_delivery=None, activity=None, hotkey_factory=None, **kwargs):
         self.mock_delivery = mock_delivery
+        self.native_delivery = None
+        self.native_ticket = None
+        self.native_blocked = False
         self.native_hotkeys = None
         self.native_hotkey_ready = False
         self.opening_key = None
@@ -56,6 +60,8 @@ class V19ChatWindow(ChatWindow):
                 self.native_hotkeys = hotkey_factory(root, self.input_api, self.on_registered_hotkey)
             except OSError:
                 self.native_hotkeys = None
+        self.native_send_button = ttk.Button(self.config, text='Enable native send test (F10)', command=self.toggle_native_delivery)
+        self.native_send_button.pack(anchor='w',pady=2)
         self.entry.bind('<KeyPress>', self.ignore_opening_key, add='+')
         self.refresh_binding_help()
         self.update_mouse_mode()
@@ -64,12 +70,124 @@ class V19ChatWindow(ChatWindow):
             self.update_settings_hint(context)
 
     def refresh_binding_help(self):
-        self.binding_help.configure(text=f'Reserve {self.all_key.get()} / {self.team_key.get()} for the translator. Rebind native CS2 chat separately in game settings. Enter translates and returns; copy the result for manual delivery.')
+        self.binding_help.configure(text=f'Reserve {self.all_key.get()} / {self.team_key.get()} for the translator. Rebind native CS2 chat separately. Enter translates and returns; ' + ('F10 confirms a prepared message.' if self.native_delivery and not self.native_blocked else 'copy the result for manual delivery.'))
 
     def change_send_mode(self):
         self.auto_send.set(False)
         self.status.set('Live automated delivery is unavailable in V19')
         self.save_settings()
+
+    def toggle_native_delivery(self):
+        if self.native_delivery is not None:
+            if not self.cancel_native_delivery():
+                return
+            self.native_delivery = None
+            self.native_blocked = False
+            self.native_send_button.configure(text='Enable native send test (F10)')
+            self.refresh_binding_help()
+            self.status.set('Native send test disabled')
+            return
+        if self.mock_delivery is not None:
+            self.status.set('Native send test unavailable in mock mode')
+            return
+        if 'F10' in (self.all_key.get(),self.team_key.get()):
+            self.status.set('Reserve F10 for native confirmation first')
+            return
+        if not self.own_name.get().strip() or self.manual_log:
+            self.status.set('Enter your exact CS2 name and use Auto detect for the log')
+            return
+        if not messagebox.askyesno('Native chat delivery — experimental',
+            'For a private practice session only. Reserve an unused F10 bind in CS2. '
+            'After Enter, press F10 once when the translator says Ready. No input is simulated. '
+            'A crash can leave a pending config; remove the bind and generated file before restarting the game. '
+            'Continue and copy the setup command?',parent=self.settings_window):
+            return
+        try:
+            executable = self.input_api.game_executable() if self.input_api else None
+            self.native_delivery = NativeConfigDelivery.from_executable(executable)
+            self.native_blocked = False
+            self.attach_log(self.native_delivery.log)
+        except (OSError,ValueError,UnicodeError):
+            self.native_delivery = None
+            self.status.set('Native test unavailable — verify CS2, -condebug and cfg access')
+            return
+        self.put_clipboard(BIND)
+        self.native_send_button.configure(text='Disable native send test')
+        self.refresh_binding_help()
+        self.status.set('Bind command copied — check your F10 bind, then paste once in CS2 console')
+
+    def cancel_native_delivery(self):
+        self.native_ticket = None
+        if self.native_delivery is not None:
+            try:
+                self.native_delivery.cancel()
+            except OSError:
+                self.native_blocked = True
+                self.status.set('Could not clear native chat config — do not press F10; remove the generated config')
+                return False
+        return True
+
+    def native_notice(self, message):
+        self.status.set(message)
+        self.pending_label.configure(text=message)
+        self.notice_until = time.monotonic()+4
+        if self.compact.get():
+            self.layout()
+
+    def native_context(self):
+        context, hwnd = self.foreground_context()
+        if (context != 'game' or not hwnd or not self.allowed() or not self.compact.get()
+                or self.settings_open or self.manual_log or not self.opt.get()
+                or 'F10' in (self.all_key.get(),self.team_key.get())):
+            return None
+        return (hwnd,self.input_api.pid(hwnd)) if hasattr(self.input_api,'pid') else hwnd
+
+    def poll_native_delivery(self):
+        delivery = self.native_delivery
+        if delivery is None:
+            return
+        session = self.native_context()
+        if session is None or self.native_blocked or self.own_name.get().strip() == '':
+            self.cancel_native_delivery()
+            return
+        if self.native_ticket and (self.native_ticket[1] != session or time.monotonic() >= self.native_ticket[-1]):
+            self.native_ticket = None
+        if delivery.pending and delivery.pending.own_name != self.own_name.get().strip():
+            self.cancel_native_delivery()
+            return
+        try:
+            result = delivery.poll(session,self.input_api.key_down(SEND_KEY))
+        except OSError:
+            self.native_blocked = True
+            self.native_notice('Could not clear native config — do not press F10')
+            return
+        if result:
+            self.native_notice({'expired':'Message expired — translate again',
+                'cancelled':'Pending native message cancelled',
+                'awaiting_echo':'F10 observed — waiting for your chat echo',
+                'unconfirmed':'Delivery unconfirmed — check CS2 chat; no retry'}[result])
+
+    def change_draft(self,*args):
+        if self.native_delivery is not None:
+            self.cancel_native_delivery()
+        super().change_draft(*args)
+
+    def add(self,row,render=True):
+        delivery = self.native_delivery
+        original = None
+        if (delivery is not None and not self.native_blocked and not self.manual_log
+                and self.tail and self.tail.path.resolve() == delivery.log
+                and delivery.pending and delivery.pending.own_name == self.own_name.get().strip()):
+            try:
+                original = delivery.acknowledge(row,self.native_context())
+            except OSError:
+                self.native_blocked = True
+                self.native_notice('Could not clear native config — do not press F10')
+        if original is not None:
+            self.echo.record(row['channel'],row['text'],original)
+        super().add(row,render=render)
+        if original is not None:
+            self.native_notice('Your chat echo confirmed')
 
     def update_mouse_mode(self):
         if self.supports_mouse_passthrough:
@@ -88,6 +206,7 @@ class V19ChatWindow(ChatWindow):
             self.root.withdraw()
 
     def toggle_settings(self):
+        self.cancel_native_delivery()
         self.sync_native_hotkeys(False)
         if self.focus_handoff_started is not None or self.game_return is not None:
             self.leave_chat()
@@ -185,6 +304,7 @@ class V19ChatWindow(ChatWindow):
                             self.leave_chat(restore=False)
                     elif own and self.game_return is not None:
                         self.show_overlay(True)
+                self.poll_native_delivery()
                 self.update_settings_hint(context)
                 settings_hit = self.settings_edge.update(0x78, api.key_down(0x78))
                 global_hit = self.settings_global_edge.update(0x78, api.key_down(0x78) and api.key_down(17) and api.key_down(18))
@@ -212,6 +332,7 @@ class V19ChatWindow(ChatWindow):
                 if self.channel_pending and self.channel_pending[2] != game:
                     self.channel_pending = None
         except (OSError, tk.TclError):
+            self.cancel_native_delivery()
             self.channel_pending = None
             self.sync_native_hotkeys(False)
         finally:
@@ -221,6 +342,7 @@ class V19ChatWindow(ChatWindow):
     def open_composer(self, hwnd):
         if not self.input_api or self.input_api.foreground_game() != hwnd or not self.allowed():
             return
+        self.cancel_native_delivery()
         self.cancel_focus_check()
         self.focus_generation += 1
         generation = self.focus_generation
@@ -310,6 +432,8 @@ class V19ChatWindow(ChatWindow):
             self.status.set('Enable translation and enter 1–400 characters — draft preserved')
         elif self.enqueue(('draft', 0, self.draft_epoch, text, self.code(self.send), self.write_source())):
             self.queued_preview = (self.draft_epoch, 'all' if mode == 'All Chat' else 'team', self.v19_session)
+            if self.native_delivery and not self.native_blocked and self.game_return and self.v19_session:
+                self.native_ticket = (self.draft_epoch,self.v19_session,self.queued_preview[1],text,self.own_name.get().strip(),time.monotonic()+10)
             self.status.set('Translating in background…')
         else:
             self.status.set('Translator busy — draft preserved')
@@ -317,6 +441,7 @@ class V19ChatWindow(ChatWindow):
         return 'break'
 
     def close(self):
+        self.cancel_native_delivery()
         if self.native_hotkeys is not None:
             self.native_hotkeys.close()
         if not self.closed:
@@ -334,15 +459,27 @@ class V19ChatWindow(ChatWindow):
         if self.preview is None:
             return
         self.queued_preview = None
+        ticket,self.native_ticket = self.native_ticket,None
         if self.preview['status'] in ('translated', 'original'):
             if self.mock_delivery is not None:
                 self.mock_delivery.submit(mode, self.preview['display'])
             msg = 'Translation ready — reopen and Copy; no message sent'
+            if (ticket and self.native_delivery and not self.native_blocked and ticket[:3] == (epoch,session,mode)
+                    and ticket[1] == self.native_context() and ticket[4] == self.own_name.get().strip()
+                    and time.monotonic() < ticket[-1]):
+                try:
+                    self.native_delivery.stage(session,mode,self.preview['display'],ticket[3],ticket[4],self.input_api.key_down(SEND_KEY))
+                    msg = 'Ready — press F10 once to send to ' + ('All Chat' if mode == 'all' else 'Team Chat')
+                except (ValueError,UnicodeError):
+                    msg = 'Native message not prepared — reopen and Copy'
+                except OSError:
+                    self.native_blocked = True
+                    msg = 'Native config write failed — do not press F10'
         else:
             msg = 'Translation failed — draft preserved'
         self.status.set(msg)
         self.pending_label.configure(text=msg)
-        self.notice_until = time.monotonic() + 4
+        self.notice_until = time.monotonic() + (10 if msg.startswith('Ready') else 4)
         if self.compact.get():
             self.layout()
 

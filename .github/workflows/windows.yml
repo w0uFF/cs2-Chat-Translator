@@ -24,7 +24,7 @@ jobs:
         run: |
           python -m compileall -q .
           if ($LASTEXITCODE -ne 0) { throw 'Syntax check failed' }
-          python -m unittest -v test_v19_chat
+          python -m unittest -v test_v19_chat test_native_cfg_delivery
           if ($LASTEXITCODE -ne 0) { throw 'Regression test failed' }
       - name: Validate component provisioning syntax
         shell: pwsh
