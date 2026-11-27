@@ -24,8 +24,11 @@ class V19ChatWindow(ChatWindow):
     FOCUS_RETRY_SECONDS = 1.2
     FOCUS_CLICK_SECONDS = 5.0
     FOCUS_SETTLE_SECONDS = 0.16
-    def __init__(self, root, *args, mock_delivery=None, activity=None, **kwargs):
+    def __init__(self, root, *args, mock_delivery=None, activity=None, hotkey_factory=None, **kwargs):
         self.mock_delivery = mock_delivery
+        self.native_hotkeys = None
+        self.native_hotkey_ready = False
+        self.opening_key = None
         self.activity = activity or (lambda: None)
         self.overlay_visible = True
         self.focus_generation = 0
@@ -45,6 +48,15 @@ class V19ChatWindow(ChatWindow):
             raise ValueError('V19 requires the offline translation engine')
         if mock_delivery is not None:
             self.channel_label.configure(values=['All Chat', 'Team Chat', 'Console (mock)'])
+        if hotkey_factory is None and os.name == 'nt' and hasattr(self.input_api, 'chat_hwnd'):
+            from windows_hotkeys import WindowsChatHotkeys
+            hotkey_factory = WindowsChatHotkeys
+        if hotkey_factory is not None:
+            try:
+                self.native_hotkeys = hotkey_factory(root, self.input_api, self.on_registered_hotkey)
+            except OSError:
+                self.native_hotkeys = None
+        self.entry.bind('<KeyPress>', self.ignore_opening_key, add='+')
         self.refresh_binding_help()
         self.update_mouse_mode()
         if self.input_api:
@@ -76,6 +88,7 @@ class V19ChatWindow(ChatWindow):
             self.root.withdraw()
 
     def toggle_settings(self):
+        self.sync_native_hotkeys(False)
         if self.focus_handoff_started is not None or self.game_return is not None:
             self.leave_chat()
         super().toggle_settings()
@@ -102,6 +115,34 @@ class V19ChatWindow(ChatWindow):
         hint = 'Press F9 to open settings' if in_game else 'Press Ctrl+Alt+F9 to open settings'
         if self.settings_hint.cget('text') != hint:
             self.settings_hint.configure(text=hint)
+
+    def ignore_opening_key(self, event):
+        # A held opening key must not type repeated Y/U characters into a draft.
+        vk = HOTKEYS.get(event.keysym.upper())
+        if self.opening_key is not None and vk == self.opening_key and self.input_api.key_down(vk):
+            return 'break'
+
+    def sync_native_hotkeys(self, allowed):
+        if self.native_hotkeys is None:
+            return False
+        desired = {'all': HOTKEYS[self.all_key.get()], 'team': HOTKEYS[self.team_key.get()]} if allowed else {}
+        self.native_hotkey_ready = self.native_hotkeys.sync(desired)
+        return self.native_hotkey_ready
+
+    def on_registered_hotkey(self, channel, vk):
+        # Reject queued messages after Alt-tab or a configuration change.
+        if self.closed or not self.native_hotkey_ready:
+            return
+        context, hwnd = self.foreground_context()
+        key = self.all_key.get() if channel == 'all' else self.team_key.get()
+        if context != 'game' or not hwnd or not self.allowed() or not self.compact.get() or self.settings_open or not self.dual_keys.get() or not self.bindings_valid() or HOTKEYS.get(key) != vk:
+            self.sync_native_hotkeys(False)
+            return
+        self.sync_native_hotkeys(False)
+        self.channel_pending = None
+        self.opening_key = vk
+        self.channel.set('All Chat' if channel == 'all' else 'Team Chat')
+        self.open_composer(hwnd)
 
     def poll_focus_key(self):
         if self.closed:
@@ -151,12 +192,15 @@ class V19ChatWindow(ChatWindow):
                     self.toggle_settings()
                 allowed = bool(game and self.allowed() and self.compact.get() and not self.settings_open)
                 dual = self.dual_keys.get() and self.bindings_valid()
-                if not allowed or not dual:
+                if self.opening_key is not None and not api.key_down(self.opening_key):
+                    self.opening_key = None
+                registered = self.sync_native_hotkeys(allowed and dual and self.opening_key is None)
+                if not allowed or not dual or registered:
                     self.channel_pending = None
                 for ch, var in [('all', self.all_key), ('team', self.team_key)]:
                     vk = HOTKEYS.get(var.get()) if dual else None
                     down = bool(vk and api.key_down(vk))
-                    if self.channel_edges[ch].update(vk, down) and allowed and dual:
+                    if self.channel_edges[ch].update(vk, down) and allowed and dual and not registered and self.opening_key is None:
                         self.channel_pending = (ch, vk, game)
                     if self.channel_pending and self.channel_pending[:2] == (ch, vk) and not down:
                         pending = self.channel_pending
@@ -169,6 +213,7 @@ class V19ChatWindow(ChatWindow):
                     self.channel_pending = None
         except (OSError, tk.TclError):
             self.channel_pending = None
+            self.sync_native_hotkeys(False)
         finally:
             if not self.closed:
                 self.hotkey_job = self.root.after(30, self.poll_focus_key)
@@ -272,6 +317,8 @@ class V19ChatWindow(ChatWindow):
         return 'break'
 
     def close(self):
+        if self.native_hotkeys is not None:
+            self.native_hotkeys.close()
         if not self.closed:
             self.leave_chat()
         super().close()

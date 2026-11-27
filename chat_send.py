@@ -85,6 +85,8 @@ class Win32Input:
         self.callback=C.WINFUNCTYPE(W.BOOL,W.HWND,W.LPARAM)
         self.u.EnumWindows.argtypes=[self.callback,W.LPARAM]; self.u.EnumWindows.restype=W.BOOL
         self.u.GetForegroundWindow.restype=W.HWND
+        self.u.GetFocus.argtypes=[];self.u.GetFocus.restype=W.HWND
+        self.u.SetFocus.argtypes=[W.HWND];self.u.SetFocus.restype=W.HWND
         self.u.GetWindowThreadProcessId.argtypes=[W.HWND,C.POINTER(W.DWORD)];self.u.GetWindowThreadProcessId.restype=W.DWORD
         for n in ('IsWindowVisible','IsIconic','IsWindow','SetForegroundWindow'):
             f=getattr(self.u,n);f.argtypes=[W.HWND];f.restype=W.BOOL
@@ -112,7 +114,14 @@ class Win32Input:
         hwnd=self.chat_hwnd(root)
         return bool(hwnd and self.u.GetForegroundWindow()==hwnd)
     def entry_focused(self,root,entry):
-        return self.chat_focused(root) and root.focus_get() == entry
+        return self.chat_focused(root) and root.focus_get() == entry and self.u.GetFocus()==entry.winfo_id()
+    def focus_entry(self,root,entry):
+        # Only focus a mapped child in our already-foreground window.
+        if not self.chat_focused(root) or not entry.winfo_ismapped():return False
+        hwnd=entry.winfo_id()
+        if self.pid(hwnd)!=os.getpid():return False
+        self.u.SetFocus(hwnd)
+        return self.u.GetFocus()==hwnd
     def activate_chat(self,root):
         # Normal Windows activation only; never bypass foreground restrictions.
         hwnd=self.chat_hwnd(root)

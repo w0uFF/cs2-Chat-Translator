@@ -45,6 +45,7 @@ Source: "..\chat_discovery.py"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\overlay_input.py"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\chat_echo.py"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\v19_chat.py"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\windows_hotkeys.py"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\requirements.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "ChatTranslator.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "install-marker.txt"; DestDir: "{app}"; Flags: ignoreversion

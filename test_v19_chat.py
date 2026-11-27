@@ -180,6 +180,39 @@ class Gui(unittest.TestCase):
         self.assertTrue(self.ui.settings_hint.winfo_ismapped())
         self.assertGreater(self.ui.history.winfo_height(),1)
 
+    def test_native_hotkeys_first_use_and_scope(self):
+        class FakeHotkeys:
+            def __init__(self):self.active={};self.closed=False
+            def sync(self,desired):self.active=dict(desired);return bool(desired)
+            def close(self):self.closed=True;self.active.clear()
+        hotkeys=FakeHotkeys()
+        self.ui.native_hotkeys=hotkeys
+        self.pump(.12)
+        self.assertEqual(hotkeys.active,{'all':ord('Y'),'team':ord('U')})
+        self.ui.on_registered_hotkey('all',ord('Y'))
+        self.assertEqual(hotkeys.active,{})
+        self.pump(.3)
+        self.assertTrue(self.ui.composer_focused())
+        self.ui.leave_chat();self.pump(.12)
+        self.assertIn('team',hotkeys.active)
+        self.api.fg=99
+        self.ui.on_registered_hotkey('team',ord('U'))
+        self.assertTrue(self.ui.compact.get())
+        self.assertEqual(hotkeys.active,{})
+        self.api.fg=42;self.pump(.12)
+        self.ui.on_registered_hotkey('team',ord('U'));self.pump(.3)
+        self.assertTrue(self.ui.composer_focused())
+        self.assertEqual(self.ui.channel.get(),'Team Chat')
+        self.assertEqual(hotkeys.active,{})
+
+    def test_native_hotkey_registration_failure_keeps_passive_fallback(self):
+        class Unavailable:
+            def sync(self,desired):return False
+            def close(self):pass
+        self.ui.native_hotkeys=Unavailable()
+        self.press('Y')
+        self.assertTrue(self.ui.composer_focused())
+
     def test_settings_hint_tracks_game_and_desktop_context(self):
         self.assertEqual(self.ui.settings_hint.cget('text'),'Press F9 to open settings')
         self.press('Y')
