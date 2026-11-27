@@ -27,6 +27,12 @@ class V19ChatWindow(ChatWindow):
     FOCUS_SETTLE_SECONDS = 0.16
     FOREGROUND_GAP_SECONDS = 0.35
     def __init__(self, root, *args, mock_delivery=None, activity=None, hotkey_factory=None, **kwargs):
+        self.tray = None
+        self.tray_job = None
+        self.tray_hidden = False
+        self.tray_preview = False
+        self.tray_settings = False
+        self.update_process = None
         self.mock_delivery = mock_delivery
         self.native_delivery = None
         self.native_ticket = None
@@ -73,6 +79,65 @@ class V19ChatWindow(ChatWindow):
         if self.input_api:
             context, _ = self.foreground_context()
             self.update_settings_hint(context)
+
+    def start_tray(self):
+        if self.tray is not None or self.closed:return
+        try:
+            from windows_tray import TrayController
+            self.tray=TrayController()
+            self.tray_job=self.root.after(100,self.poll_tray)
+        except Exception:
+            self.trace_focus('tray initialization failed')
+            self.status.set('Tray icon unavailable — use Ctrl+Alt+F9 for settings')
+
+    def poll_tray(self):
+        self.tray_job=None
+        if self.closed or self.tray is None:return
+        if self.tray.error:
+            self.trace_focus('tray worker failed')
+            self.status.set('Tray icon unavailable — use Ctrl+Alt+F9 for settings')
+            self.tray.close();self.tray=None
+            return
+        for action in self.tray.drain():
+            self.tray_action(action)
+            if self.closed:return
+        self.tray_job=self.root.after(100,self.poll_tray)
+
+    def tray_action(self,action):
+        if self.closed:return
+        if action=='exit':self.close()
+        elif action=='settings':
+            self.tray_hidden=False;self.tray_preview=True;self.tray_settings=True
+            if not self.settings_open:self.toggle_settings()
+            else:self.settings_window.deiconify();self.settings_window.lift()
+            self.show_overlay(True)
+        elif action=='show':
+            self.tray_hidden=False;self.tray_preview=True;self.show_overlay(True)
+        elif action=='hide':
+            self.tray_hidden=True;self.tray_preview=False;self.tray_settings=False
+            self.cancel_native_delivery();self.channel_pending=None
+            self.sync_native_hotkeys(False);self.leave_chat(restore=False)
+            if self.settings_open:
+                self.settings_window.withdraw();self.settings_open=False
+                self.settings_return=None;self.save_settings()
+            self.show_overlay(False)
+        elif action=='updates':self.check_updates()
+
+    def check_updates(self):
+        # Keep the translation process offline; refuse checks during CS2.
+        if self.input_api is None or not hasattr(self.input_api,'game_executable'):
+            messagebox.showinfo('Updates','Cannot verify that CS2 is closed.',parent=self.root);return
+        try:
+            if self.input_api.game_executable() or self.input_api.foreground_game():
+                messagebox.showinfo('Updates','Close CS2 before checking for updates.',parent=self.root);return
+        except (OSError,ValueError):
+            messagebox.showinfo('Updates','Could not verify that CS2 is closed.',parent=self.root);return
+        if self.update_process is not None and self.update_process.poll() is None:return
+        import subprocess,sys
+        try:
+            self.update_process=subprocess.Popen([sys.executable,'-I',str(Path(__file__).with_name('update_check.py'))],cwd=str(Path(__file__).parent))
+        except OSError:
+            messagebox.showerror('Updates','Could not start the update checker.',parent=self.root)
 
     def refresh_binding_help(self):
         self.binding_help.configure(text=f'Reserve {self.all_key.get()} / {self.team_key.get()} for the translator. Rebind native CS2 chat separately. Enter translates and returns; ' + ('F10 confirms a prepared message.' if self.native_delivery and not self.native_blocked else 'copy the result for manual delivery.'))
@@ -255,6 +320,7 @@ class V19ChatWindow(ChatWindow):
             self.leave_chat()
         super().toggle_settings()
         if self.settings_open:
+            self.tray_hidden=False
             # Explicit settings access also reveals the overlay for resizing off-game.
             self.show_overlay(True)
             self.layout()
@@ -335,6 +401,7 @@ class V19ChatWindow(ChatWindow):
                     self.leave_chat(restore=own)
                     handoff = False
                 if game:
+                    self.tray_preview=False
                     identity = (game, api.pid(game)) if hasattr(api, 'pid') else game
                     if self.v19_session is not None and identity != self.v19_session:
                         self.change_draft()
@@ -348,14 +415,14 @@ class V19ChatWindow(ChatWindow):
                     self.channel_pending = None
                     if not self.compact.get() or self.game_return is not None:
                         self.leave_chat(restore=False)
-                    self.show_overlay(False)
-                    if self.settings_open:
+                    self.show_overlay(self.tray_preview and not self.tray_hidden)
+                    if self.settings_open and not self.tray_settings:
                         self.settings_window.withdraw()
                         self.settings_open = False
                         self.settings_return = None
                 elif not self.settings_open:
                     if game:
-                        self.show_overlay(True)
+                        self.show_overlay(not self.tray_hidden)
                         if not self.compact.get() and self.focus_handoff_started is None:
                             self.leave_chat(restore=False)
                     elif own and self.game_return is not None:
@@ -366,7 +433,7 @@ class V19ChatWindow(ChatWindow):
                 global_hit = self.settings_global_edge.update(0x78, api.key_down(0x78) and api.key_down(17) and api.key_down(18))
                 if global_hit or (settings_hit and (game or own)):
                     self.toggle_settings()
-                allowed = bool(game and self.allowed() and self.compact.get() and not self.settings_open)
+                allowed = bool(game and not self.tray_hidden and self.allowed() and self.compact.get() and not self.settings_open)
                 dual = self.dual_keys.get() and self.bindings_valid()
                 if self.opening_key is not None and not api.key_down(self.opening_key):
                     self.opening_key = None
@@ -509,7 +576,16 @@ class V19ChatWindow(ChatWindow):
         self.leave_chat()
         return 'break'
 
+    def hide_settings(self):
+        self.tray_settings=False
+        super().hide_settings()
+
     def close(self):
+        if self.closed:return
+        if self.tray_job is not None:
+            self.root.after_cancel(self.tray_job);self.tray_job=None
+        if self.tray is not None:
+            self.tray.close();self.tray=None
         self.trace_focus('application closing')
         self.cancel_native_delivery()
         if self.native_hotkeys is not None:
@@ -565,7 +641,11 @@ def main():
     args = parser.parse_args()
     mock = MockDelivery() if args.mock_development else None
     settings_path = Path(os.getenv("LOCALAPPDATA", str(Path.home()))) / "MultilingualChatPilot" / "settings-v19.json"
-    native_chat.ChatWindow = lambda *a, **kw: V19ChatWindow(*a, settings_path=settings_path, mock_delivery=mock, **kw)
+    def create_window(*a,**kw):
+        window=V19ChatWindow(*a,settings_path=settings_path,mock_delivery=mock,**kw)
+        if os.name=='nt':window.start_tray()
+        return window
+    native_chat.ChatWindow=create_window
     # Existing offline initialization, mutex and model engine remain unchanged.
     import sys
     sys.argv = [sys.argv[0]]

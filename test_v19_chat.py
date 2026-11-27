@@ -181,6 +181,37 @@ class Gui(unittest.TestCase):
         self.assertTrue(self.ui.settings_hint.winfo_ismapped())
         self.assertGreater(self.ui.history.winfo_height(),1)
 
+    def test_tray_hide_show_and_settings(self):
+        self.ui.tray_action('hide')
+        self.assertFalse(self.ui.overlay_visible)
+        self.press('Y')
+        self.assertTrue(self.ui.compact.get())
+        self.assertFalse(self.ui.overlay_visible)
+        self.ui.tray_action('show');self.pump(.12)
+        self.assertTrue(self.ui.overlay_visible)
+        self.press('U')
+        self.assertTrue(self.ui.composer_focused())
+        self.ui.leave_chat()
+        self.api.fg=99;self.pump(.12)
+        self.assertFalse(self.ui.overlay_visible)
+        self.ui.tray_action('show');self.pump(.12)
+        self.assertTrue(self.ui.overlay_visible)
+        self.ui.tray_action('settings');self.pump(.12)
+        self.assertTrue(self.ui.settings_open)
+        self.ui.tray_action('hide');self.pump(.12)
+        self.assertFalse(self.ui.settings_open)
+        self.assertFalse(self.ui.overlay_visible)
+
+    def test_tray_updates_require_game_closed(self):
+        with patch('v19_chat.messagebox.showinfo') as notice, patch('subprocess.Popen') as launch:
+            self.ui.tray_action('updates')
+            notice.assert_called_once()
+            launch.assert_not_called()
+            self.api.fg=99
+            self.ui.tray_action('updates')
+            launch.assert_called_once()
+            self.assertIn('update_check.py',launch.call_args.args[0][-1])
+
     def test_production_never_installs_native_subclass_by_default(self):
         self.ui.close()
         self.root=tk.Tk()

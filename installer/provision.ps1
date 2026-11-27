@@ -66,7 +66,7 @@ try {
         Run-Tool $python @('-m','venv',$venv)
     }
     Stage 45 'Checking translation dependencies'
-    $check = "import importlib.metadata as m; assert m.version('argostranslate')=='1.11.0' and m.version('langdetect')=='1.0.9'; import tkinter"
+    $check = "import importlib.metadata as m; assert m.version('argostranslate')=='1.11.0' and m.version('langdetect')=='1.0.9'; import tkinter, pystray, PIL; assert m.version('pystray')=='0.19.5'"
     if (-not (Test-Tool $vp @('-I','-c',$check)) -or -not (Test-Tool $vp @('-m','pip','check'))) {
         Stage 50 'Installing translation dependencies'
         Run-Tool $vp @('-m','pip','--isolated','install','--disable-pip-version-check','--no-input','--index-url','https://pypi.org/simple','-r',(Join-Path $PSScriptRoot 'requirements.txt'))

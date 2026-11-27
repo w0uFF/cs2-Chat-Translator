@@ -45,3 +45,7 @@ On Linux use `xvfb-run -a python -m unittest -v test_v19_chat`. These GUI regres
 No user configuration, gameplay logs, model weights, private infrastructure, or historical repository data is included. Chat text is intended to stay local in the V19 runtime; local timing logs contain language, timing and outcome metadata. Do not submit personal logs or configuration in public issues.
 
 Source is publicly viewable. An application license has not yet been selected, and the full dependency/model license audit remains outstanding. No production release is implied.
+
+## System tray and updates
+
+The notification-area icon provides Settings, Show translator, Hide translator, Check for updates and Exit. Hide pauses Y/U until Show or Settings. Update checks are explicitly requested, require CS2 to be closed and run separately from offline translation. Only stable GitHub releases are compared; the checker opens the official release page for a newer release and never installs automatically. No stable release has been published yet. The pystray dependency is provisioned on install/update.
