@@ -181,6 +181,26 @@ class Gui(unittest.TestCase):
         self.assertTrue(self.ui.settings_hint.winfo_ismapped())
         self.assertGreater(self.ui.history.winfo_height(),1)
 
+    def test_production_never_installs_native_subclass_by_default(self):
+        self.ui.close()
+        self.root=tk.Tk()
+        self.bridge=Bridge()
+        # Even a Windows-like adapter exposing chat_hwnd must use passive keys.
+        self.api.chat_hwnd=lambda root:42
+        with patch('windows_hotkeys.WindowsChatHotkeys',side_effect=AssertionError('native subclass must not load')):
+            self.ui=V19ChatWindow(self.root,settings_path=Path(self.tmp.name)/'settings.json',bridge=self.bridge,input_api=self.api,mock_delivery=self.mock)
+            self.root.update()
+            self.pump(.12)
+            self.assertIsNone(self.ui.native_hotkeys)
+            for key,channel in [('Y','All Chat'),('U','Team Chat')]:
+                self.press(key)
+                self.assertTrue(self.ui.overlay_visible)
+                self.assertNotEqual(self.root.state(),'withdrawn')
+                self.assertTrue(self.ui.composer_focused())
+                self.assertEqual(self.ui.channel.get(),channel)
+                self.ui.leave_chat()
+                self.pump(.12)
+
     def test_native_hotkeys_first_use_and_scope(self):
         class FakeHotkeys:
             def __init__(self):self.active={};self.closed=False

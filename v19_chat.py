@@ -56,9 +56,9 @@ class V19ChatWindow(ChatWindow):
             raise ValueError('V19 requires the offline translation engine')
         if mock_delivery is not None:
             self.channel_label.configure(values=['All Chat', 'Team Chat', 'Console (mock)'])
-        if hotkey_factory is None and os.name == 'nt' and hasattr(self.input_api, 'chat_hwnd'):
-            from windows_hotkeys import WindowsChatHotkeys
-            hotkey_factory = WindowsChatHotkeys
+        # Do not subclass Tk's native window in the customer build. The native
+        # WM_HOTKEY path is isolated to explicit test injection until diagnosed.
+        # Production uses the earlier passive key-release path.
         if hotkey_factory is not None:
             try:
                 self.native_hotkeys = hotkey_factory(root, self.input_api, self.on_registered_hotkey)
@@ -66,6 +66,7 @@ class V19ChatWindow(ChatWindow):
                 self.native_hotkeys = None
         self.native_send_button = ttk.Button(self.config, text='Enable native send test (F10)', command=self.toggle_native_delivery)
         self.native_send_button.pack(anchor='w',pady=2)
+        self.trace_focus('startup passive hotkeys' if self.native_hotkeys is None else 'startup test hotkeys')
         self.entry.bind('<KeyPress>', self.ignore_opening_key, add='+')
         self.refresh_binding_help()
         self.update_mouse_mode()
@@ -376,17 +377,20 @@ class V19ChatWindow(ChatWindow):
                     vk = HOTKEYS.get(var.get()) if dual else None
                     down = bool(vk and api.key_down(vk))
                     if self.channel_edges[ch].update(vk, down) and allowed and dual and not registered and self.opening_key is None:
+                        self.trace_focus('passive shortcut down ' + ch)
                         self.channel_pending = (ch, vk, game)
                     if self.channel_pending and self.channel_pending[:2] == (ch, vk) and not down:
                         pending = self.channel_pending
                         self.channel_pending = None
                         if allowed and game == pending[2] and api.foreground_game() == game:
+                            self.trace_focus('passive shortcut release ' + ch)
                             self.channel.set('All Chat' if ch == 'all' else 'Team Chat')
                             self.open_composer(game)
                             allowed = False
                 if self.channel_pending and self.channel_pending[2] != game:
                     self.channel_pending = None
-        except (OSError, tk.TclError):
+        except (OSError, tk.TclError) as exc:
+            self.trace_focus('poll error ' + type(exc).__name__)
             self.cancel_native_delivery()
             self.channel_pending = None
             self.sync_native_hotkeys(False)
@@ -407,12 +411,16 @@ class V19ChatWindow(ChatWindow):
         self.focus_stable_since = None
         self.native_chat_expected = False
         self.show_overlay(True)
+        self.trace_focus('composer layout start')
         self.set_mode(False)
         self.root.lift()
         self.root.update_idletasks()
+        self.trace_focus('composer layout complete')
         self.channel_label.configure(state='readonly')
         self.preview_label.configure(text='Opening chat…')
-        self.request_composer_focus(hwnd)
+        self.trace_focus('composer activation start')
+        focused = self.request_composer_focus(hwnd)
+        self.trace_focus('composer activation returned ' + ('focused' if focused else 'pending'))
         # Mapping/geometry changes may be asynchronous on the first write.
         # Refresh after Tk has processed the native layout, before retrying.
         self.focus_job = self.root.after(40, lambda: self.verify_composer_focus(generation))
@@ -502,6 +510,7 @@ class V19ChatWindow(ChatWindow):
         return 'break'
 
     def close(self):
+        self.trace_focus('application closing')
         self.cancel_native_delivery()
         if self.native_hotkeys is not None:
             self.native_hotkeys.close()
@@ -560,7 +569,16 @@ def main():
     # Existing offline initialization, mutex and model engine remain unchanged.
     import sys
     sys.argv = [sys.argv[0]]
-    local_translate.main()
+    # Keep fatal native exceptions separate from the privacy-limited focus log.
+    # Python faulthandler output can contain local source paths; never upload it automatically.
+    import faulthandler
+    settings_path.parent.mkdir(parents=True, exist_ok=True)
+    with (settings_path.parent / 'focus-crash.log').open('w',encoding='utf-8') as crash_log:
+        faulthandler.enable(file=crash_log,all_threads=True)
+        try:
+            local_translate.main()
+        finally:
+            faulthandler.disable()
 
 
 if __name__ == '__main__':

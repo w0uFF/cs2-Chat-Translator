@@ -1,5 +1,5 @@
 #define AppName "CS2 Chat Translator"
-#define AppVersion "19.2"
+#define AppVersion "19.3"
 [Setup]
 AppId={{E5F9EF21-42D3-4DFC-AB45-F54F63917E20}
 AppName={#AppName}
