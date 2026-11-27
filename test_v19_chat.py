@@ -180,6 +180,24 @@ class Gui(unittest.TestCase):
         self.assertTrue(self.ui.settings_hint.winfo_ismapped())
         self.assertGreater(self.ui.history.winfo_height(),1)
 
+    def test_settings_hint_tracks_game_and_desktop_context(self):
+        self.assertEqual(self.ui.settings_hint.cget('text'),'Press F9 to open settings')
+        self.press('Y')
+        self.pump(.25)
+        self.assertTrue(self.ui.composer_focused())
+        self.assertEqual(self.ui.settings_hint.cget('text'),'Press F9 to open settings')
+        self.api.fg=99;self.pump(.12)
+        self.assertEqual(self.ui.settings_hint.cget('text'),'Press Ctrl+Alt+F9 to open settings')
+        self.assertFalse(self.ui.overlay_visible)
+        self.api.fg=42;self.pump(.12)
+        self.assertEqual(self.ui.settings_hint.cget('text'),'Press F9 to open settings')
+        self.assertTrue(self.ui.overlay_visible)
+        self.api.fg=99;self.pump(.12)
+        self.ui.toggle_settings()
+        self.api.fg=1;self.pump(.12)
+        self.assertTrue(self.ui.settings_hint.winfo_ismapped())
+        self.assertEqual(self.ui.settings_hint.cget('text'),'Press Ctrl+Alt+F9 to open settings')
+
     def test_first_use_and_own_foreground(self):
         self.press('Y')
         self.assertEqual(self.api.fg, 1)

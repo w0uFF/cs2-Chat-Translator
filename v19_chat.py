@@ -47,6 +47,9 @@ class V19ChatWindow(ChatWindow):
             self.channel_label.configure(values=['All Chat', 'Team Chat', 'Console (mock)'])
         self.refresh_binding_help()
         self.update_mouse_mode()
+        if self.input_api:
+            context, _ = self.foreground_context()
+            self.update_settings_hint(context)
 
     def refresh_binding_help(self):
         self.binding_help.configure(text=f'Reserve {self.all_key.get()} / {self.team_key.get()} for the translator. Rebind native CS2 chat separately in game settings. Enter translates and returns; copy the result for manual delivery.')
@@ -93,6 +96,13 @@ class V19ChatWindow(ChatWindow):
         game = api.foreground_game()
         return ('game', game) if game else ('other', None)
 
+    def update_settings_hint(self, context):
+        # The composer/settings can temporarily own focus during a game session.
+        in_game = context == 'game' or (context in ('own', 'none') and bool(self.game_return or self.settings_return))
+        hint = 'Press F9 to open settings' if in_game else 'Press Ctrl+Alt+F9 to open settings'
+        if self.settings_hint.cget('text') != hint:
+            self.settings_hint.configure(text=hint)
+
     def poll_focus_key(self):
         if self.closed:
             return
@@ -134,6 +144,7 @@ class V19ChatWindow(ChatWindow):
                             self.leave_chat(restore=False)
                     elif own and self.game_return is not None:
                         self.show_overlay(True)
+                self.update_settings_hint(context)
                 settings_hit = self.settings_edge.update(0x78, api.key_down(0x78))
                 global_hit = self.settings_global_edge.update(0x78, api.key_down(0x78) and api.key_down(17) and api.key_down(18))
                 if global_hit or (settings_hit and (game or own)):
