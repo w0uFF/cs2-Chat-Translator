@@ -163,6 +163,23 @@ class Gui(unittest.TestCase):
         self.root.update_idletasks()
         self.assertTrue(self.ui.resize_grip.winfo_ismapped())
 
+    def test_settings_hint_inside_chatbox_in_read_and_write_modes(self):
+        for compact in (True,False):
+            self.ui.set_mode(compact)
+            self.root.update_idletasks()
+            hint=self.ui.settings_hint
+            row=self.ui.settings_hint_row
+            self.assertEqual(hint.cget('text'),'Press F9 to open settings')
+            self.assertIs(row.master,self.ui.history_frame)
+            self.assertTrue(hint.winfo_ismapped())
+            self.assertEqual(hint.pack_info()['side'],'right')
+            self.assertLessEqual(row.winfo_y()+row.winfo_height(),self.ui.history.winfo_y())
+        self.ui.set_mode(True)
+        self.ui.chat_height=self.ui.minimum_chat_size()[1]
+        self.ui.layout();self.root.update_idletasks()
+        self.assertTrue(self.ui.settings_hint.winfo_ismapped())
+        self.assertGreater(self.ui.history.winfo_height(),1)
+
     def test_first_use_and_own_foreground(self):
         self.press('Y')
         self.assertEqual(self.api.fg, 1)

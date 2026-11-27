@@ -94,6 +94,11 @@ class ChatWindow:
         ttk.Label(settings_frame,text='F9 in CS2 or Ctrl+Alt+F9 anywhere: settings. Unlock to drag or resize the chat, then lock it again.',wraplength=460).pack(anchor='w',pady=4)
         ttk.Button(settings_frame,text='Done',command=self.hide_settings).pack(side='right');ttk.Button(settings_frame,text='Exit translator',command=self.close).pack(side='left')
         self.history_frame=ttk.Frame(frame); self.history_frame.pack(fill='both',expand=True)
+        # Reserve a slim row inside the chatbox, not over chat messages.
+        self.settings_hint_row=tk.Frame(self.history_frame,bg='#101216',borderwidth=0,highlightthickness=0)
+        self.settings_hint_row.pack(side='top',fill='x')
+        self.settings_hint=tk.Label(self.settings_hint_row,text='Press F9 to open settings',font=('Segoe UI',9),fg='#9da0a7',bg='#101216',borderwidth=0,highlightthickness=0,padx=5,pady=1)
+        self.settings_hint.pack(side='right')
         self.history=tk.Text(self.history_frame,bg='#101216',fg='#ececec',wrap='word',height=5,relief='flat',state='disabled',padx=5,pady=4); self.history.pack(side='left',fill='both',expand=True); scroll=ttk.Scrollbar(self.history_frame,orient='vertical',command=self.history.yview);self.scroll=scroll;self.history.configure(yscrollcommand=scroll.set); self.history.tag_configure('team',foreground='#83b7ec'); self.history.tag_configure('all',foreground='#e2c47b'); self.history.tag_configure('source',foreground='#9da0a7')
         self.pending_label=ttk.Label(frame,text="Translating…",wraplength=500)
         self.composer=ttk.Frame(frame); self.compose_bar=ttk.Frame(self.composer);self.compose_bar.pack(fill='x');self.channel_label=ttk.Combobox(self.compose_bar,textvariable=self.channel,values=['All Chat','Team Chat'],state='readonly',width=10);self.channel_label.pack(side='left');self.channel_label.bind('<<ComboboxSelected>>',lambda e:self.save_settings());ttk.Label(self.compose_bar,text='Send in').pack(side='left',padx=5); cb=ttk.Combobox(self.compose_bar,textvariable=self.send,values=list(LANGUAGES.values()),state='readonly',width=14);cb.pack(side='left');cb.bind('<<ComboboxSelected>>',self.change_send);self.entry=tk.Entry(self.composer,textvariable=self.draft,bg='#292d32',fg='#eeeeee',insertbackground='#eeeeee',relief='flat');self.entry.pack(fill='x',ipady=6);self.draft.trace_add('write',self.change_draft);self.entry.bind('<Return>',self.enter_draft);self.preview_label=ttk.Label(self.composer,text='Write in any language',wraplength=500);self.preview_label.pack(anchor='w',pady=4)
@@ -230,6 +235,7 @@ class ChatWindow:
             try:
                 key='#010203' if self.transparent.get() else ''
                 self.root.attributes('-transparentcolor',key);self.history.configure(bg=key or '#101216')
+                self.settings_hint_row.configure(bg=key or '#101216');self.settings_hint.configure(bg=key or '#101216')
             except tk.TclError:self.transparent.set(False)
         self.update_mouse_mode();self.render()
     def first_run_notice(self):
