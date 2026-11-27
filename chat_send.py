@@ -139,9 +139,11 @@ class Win32Input:
 
     def game_window(self, hwnd, allow_minimized=False):
         if not hwnd or not self.u.IsWindow(hwnd) or not self.u.IsWindowVisible(hwnd) or (not allow_minimized and self.u.IsIconic(hwnd)):return False
-        title=self.C.create_unicode_buffer(512);self.u.GetWindowTextW(hwnd,title,len(title))
-        if 'counter-strike 2' not in title.value.casefold():return False
-        return os.path.basename(self.executable_path(hwnd) or '').casefold()=='cs2.exe'
+        # Window captions can be empty or change during activation. Verify
+        # the actual executable and standard installation layout instead.
+        from chat_discovery import log_from_executable
+        executable=self.executable_path(hwnd)
+        return bool(executable and log_from_executable(executable) is not None)
     def executable_path(self,hwnd):
         if not hwnd:return None
         h=self.k.OpenProcess(0x1000,False,self.pid(hwnd)) # Executable identity only.

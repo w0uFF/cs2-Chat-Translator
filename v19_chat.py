@@ -25,6 +25,7 @@ class V19ChatWindow(ChatWindow):
     FOCUS_RETRY_SECONDS = 1.2
     FOCUS_CLICK_SECONDS = 5.0
     FOCUS_SETTLE_SECONDS = 0.16
+    FOREGROUND_GAP_SECONDS = 0.35
     def __init__(self, root, *args, mock_delivery=None, activity=None, hotkey_factory=None, **kwargs):
         self.mock_delivery = mock_delivery
         self.native_delivery = None
@@ -36,6 +37,8 @@ class V19ChatWindow(ChatWindow):
         self.opening_key = None
         self.activity = activity or (lambda: None)
         self.overlay_visible = True
+        self.foreground_gap_since = None
+        self.last_context = None
         self.focus_generation = 0
         self.focus_handoff_started = None
         self.focus_stable_since = None
@@ -214,15 +217,35 @@ class V19ChatWindow(ChatWindow):
             if not set_clickthrough(self.root, passive, noactivate=passive):
                 self.status.set('Overlay window style could not be verified')
 
-    def show_overlay(self, visible):
-        if visible == self.overlay_visible:
+    def trace_focus(self, event):
+        # Local diagnostic metadata only. Never record chat text, keys typed,
+        # usernames, process paths, window titles, or window identifiers.
+        if os.name != 'nt' or not isinstance(event,str):
             return
-        self.overlay_visible = visible
+        try:
+            path = Path(self.path).parent / 'focus-diagnostic.log'
+            if path.exists() and path.stat().st_size > 64000:
+                path.unlink()
+            with path.open('a',encoding='utf-8') as log:
+                log.write(f'{time.strftime("%H:%M:%S")} {event}\n')
+        except OSError:
+            pass
+
+    def show_overlay(self, visible):
+        # The native window can be withdrawn independently of our Python flag.
+        # Reconcile mapping, but never activate a passive window to do so.
+        state = self.root.state()
         if visible:
-            self.update_mouse_mode()
-            self.root.deiconify()
-        else:
+            if not self.overlay_visible or state in ('withdrawn','iconic'):
+                self.overlay_visible = True
+                self.update_mouse_mode()
+                self.root.deiconify()
+                self.update_mouse_mode()
+                self.trace_focus('overlay shown')
+        elif self.overlay_visible or state != 'withdrawn':
+            self.overlay_visible = False
             self.root.withdraw()
+            self.trace_focus('overlay hidden')
 
     def toggle_settings(self):
         self.cancel_native_delivery()
@@ -276,6 +299,7 @@ class V19ChatWindow(ChatWindow):
         if context != 'game' or not hwnd or not self.allowed() or not self.compact.get() or self.settings_open or not self.dual_keys.get() or not self.bindings_valid() or HOTKEYS.get(key) != vk:
             self.sync_native_hotkeys(False)
             return
+        self.trace_focus('registered chat shortcut')
         self.sync_native_hotkeys(False)
         self.channel_pending = None
         self.opening_key = vk
@@ -289,8 +313,18 @@ class V19ChatWindow(ChatWindow):
             api = self.input_api
             if api:
                 context, hwnd = self.foreground_context()
+                if context != self.last_context:
+                    self.trace_focus('foreground ' + context)
+                    self.last_context = context
                 game = hwnd if context == 'game' else None
                 own = context == 'own'
+                now = time.monotonic()
+                if context == 'none':
+                    if self.foreground_gap_since is None:
+                        self.foreground_gap_since = now
+                else:
+                    self.foreground_gap_since = None
+                short_gap = self.foreground_gap_since is not None and now - self.foreground_gap_since < self.FOREGROUND_GAP_SECONDS
                 handoff = self.focus_handoff_started is not None
                 transient = handoff and context == 'none'
                 if handoff and (context == 'other' or (game and game != self.game_return)):
@@ -305,7 +339,9 @@ class V19ChatWindow(ChatWindow):
                         self.change_draft()
                         self.queued_preview = None
                     self.v19_session = identity
-                if transient and handoff:
+                if (transient and handoff) or short_gap:
+                    # A temporary null foreground is not evidence of Alt-tab.
+                    # Don't activate, hide or change the composer during it.
                     self.channel_pending = None
                 elif not game and not own:
                     self.channel_pending = None
@@ -365,6 +401,7 @@ class V19ChatWindow(ChatWindow):
         self.cancel_focus_check()
         self.focus_generation += 1
         generation = self.focus_generation
+        self.trace_focus('composer opening')
         self.game_return = hwnd
         self.focus_handoff_started = time.monotonic()
         self.focus_stable_since = None
@@ -376,6 +413,8 @@ class V19ChatWindow(ChatWindow):
         self.channel_label.configure(state='readonly')
         self.preview_label.configure(text='Opening chat…')
         self.request_composer_focus(hwnd)
+        # Mapping/geometry changes may be asynchronous on the first write.
+        # Refresh after Tk has processed the native layout, before retrying.
         self.focus_job = self.root.after(40, lambda: self.verify_composer_focus(generation))
 
     def verify_composer_focus(self, generation):
@@ -386,6 +425,7 @@ class V19ChatWindow(ChatWindow):
             return
         context, hwnd = self.foreground_context()
         if context == 'other' or (context == 'game' and hwnd != self.game_return):
+            self.trace_focus('composer cancelled external foreground')
             self.leave_chat(restore=False)
             return
         now = time.monotonic()
@@ -396,6 +436,7 @@ class V19ChatWindow(ChatWindow):
             if now - self.focus_stable_since >= self.FOCUS_SETTLE_SECONDS:
                 self.focus_handoff_started = None
                 self.focus_stable_since = None
+                self.trace_focus('composer focus confirmed')
                 self.status.set('Chat keyboard focus acquired')
                 if self.preview is None:
                     self.preview_label.configure(text='Enter to translate · Esc to return')
@@ -408,6 +449,7 @@ class V19ChatWindow(ChatWindow):
                 self.preview_label.configure(text='Click the message field to write · Esc to cancel')
                 self.status.set('Windows has not granted keyboard focus — click the message field')
         if elapsed >= self.FOCUS_RETRY_SECONDS + self.FOCUS_CLICK_SECONDS:
+            self.trace_focus('composer focus timeout')
             self.leave_chat()
             message = 'Chat focus unavailable — press Y/U to retry'
             self.status.set(message)

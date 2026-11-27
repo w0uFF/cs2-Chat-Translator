@@ -273,6 +273,36 @@ class Gui(unittest.TestCase):
         self.assertEqual(self.ui.native_delivery.path.read_text(),EMPTY)
         self.assertIsNone(self.ui.native_delivery.pending)
 
+    def test_short_null_foreground_does_not_hide_read_overlay(self):
+        self.api.fg=0;self.pump(.15)
+        self.assertTrue(self.ui.overlay_visible)
+        self.assertNotEqual(self.root.state(),'withdrawn')
+        self.api.fg=42;self.pump(.1)
+        self.assertTrue(self.ui.overlay_visible)
+        self.api.fg=0;self.pump(.5)
+        self.assertFalse(self.ui.overlay_visible)
+        self.api.fg=42;self.pump(.1)
+        self.assertTrue(self.ui.overlay_visible)
+
+    def test_overlay_remaps_if_native_window_withdrawn(self):
+        self.root.withdraw()
+        self.assertTrue(self.ui.overlay_visible)
+        self.pump(.15)
+        self.assertNotEqual(self.root.state(),'withdrawn')
+        self.assertEqual(self.api.fg,42)
+
+    def test_game_identity_does_not_depend_on_caption(self):
+        from chat_send import Win32Input
+        from types import SimpleNamespace
+        api=Win32Input.__new__(Win32Input)
+        api.u=SimpleNamespace(IsWindow=lambda h:True,IsWindowVisible=lambda h:True,IsIconic=lambda h:False)
+        api.executable_path=lambda h:str(Path(self.tmp.name)/'game'/'bin'/'win64'/'cs2.exe')
+        self.assertTrue(api.game_window(42))
+        api.executable_path=lambda h:str(Path(self.tmp.name)/'cs2.exe')
+        self.assertFalse(api.game_window(42))
+        api.executable_path=lambda h:None
+        self.assertFalse(api.game_window(42))
+
     def test_settings_hint_tracks_game_and_desktop_context(self):
         self.assertEqual(self.ui.settings_hint.cget('text'),'Press F9 to open settings')
         self.press('Y')
