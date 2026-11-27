@@ -36,6 +36,7 @@ class Settings:
     chat_keys_v7: bool=False
     chat_keys_v11: bool=False
     own_name: str=""
+    native_confirm_key: str='Off'
     @classmethod
     def load(cls,path):
         try:
@@ -55,6 +56,7 @@ class Settings:
             if isinstance(raw.get('focus_key'),str) and raw['focus_key'] in HOTKEYS:s.focus_key=raw['focus_key']
             for k in ('all_key','team_key','native_all','native_team'):
                 if isinstance(raw.get(k),str) and raw[k] in HOTKEYS and raw[k]!='Off':setattr(s,k,raw[k])
+            if raw.get('native_confirm_key') in ('Off',*(f'F{i}' for i in range(1,13) if i!=9)):s.native_confirm_key=raw['native_confirm_key']
             g=raw.get('geometry','')
             if isinstance(g,str) and re.fullmatch(r'\d{3,4}x\d{3,4}[+-]\d{1,5}[+-]\d{1,5}',g): s.geometry=g
             return s

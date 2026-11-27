@@ -7,7 +7,7 @@ Standalone Windows desktop overlay for local multilingual chat translation. V19 
 - Local Argos Translate 1.11.0 with langdetect 1.0.9.
 - Read-only discovery of the game's ordinary console log.
 - Y/U shortcuts for all/team translation composition, passive overlay, and draft preservation.
-- Enter queues translation and requests focus restoration without waiting for inference. Copy the completed result for manual delivery, or use the opt-in native F10 practice-session test.
+- Enter queues translation and requests focus restoration without waiting for inference. Copy the completed result for manual delivery, or use the opt-in native confirmation-key practice-session test.
 - Separate reset controls for window size and position; automatic recovery from undersized saved geometry and minimum size constraints.
 - F9 in game or Ctrl+Alt+F9 opens settings.
 

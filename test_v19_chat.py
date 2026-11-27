@@ -276,6 +276,8 @@ class Gui(unittest.TestCase):
         self.api.executable=exe
         self.ui.mock_delivery=None
         self.ui.own_name.set('Own')
+        self.ui.native_confirm_key.set('F11')
+        self.ui.native_active_key='F11'
         self.ui.native_delivery=NativeConfigDelivery.from_executable(exe)
         self.ui.attach_log(log)
         return log
@@ -291,7 +293,7 @@ class Gui(unittest.TestCase):
         self.bridge.release.set();self.pump(.25)
         delivery=self.ui.native_delivery
         self.assertIn('say_team "Translated: bonjour"',delivery.path.read_text())
-        self.assertIn('Ready',self.ui.pending_label.cget('text'))
+        self.assertIn('press F11',self.ui.pending_label.cget('text'))
         self.assertEqual(len(self.ui.rows),0)
         # Real Tail/parse_line and echo integration; synthetic log, not actual CS2.
         with log.open('a',encoding='utf-8') as f:
@@ -301,6 +303,21 @@ class Gui(unittest.TestCase):
         self.assertTrue(self.ui.rows[-1]['own_echo'])
         self.assertEqual(self.ui.rows[-1]['display'],'bonjour')
         self.assertIn('confirmed',self.ui.pending_label.cget('text'))
+
+    def test_native_confirmation_key_persisted_and_used(self):
+        from native_cfg_delivery import EMPTY
+        self.prepare_native_test()
+        self.ui.save_settings()
+        self.assertEqual(Settings.load(self.ui.path).native_confirm_key,'F11')
+        self.press('Y');self.ui.draft.set('bonjour');self.ui.enter_draft()
+        self.bridge.release.set();self.pump(.3)
+        delivery=self.ui.native_delivery
+        self.assertIsNotNone(delivery.pending)
+        self.api.keys.add(0x79);self.pump(.25);self.api.keys.clear()
+        self.assertIsNone(delivery.pending.pressed)
+        self.api.keys.add(0x7a);self.pump(.3);self.api.keys.clear()
+        self.assertEqual(delivery.path.read_text(),EMPTY)
+        self.assertIn('F11 observed',self.ui.pending_label.cget('text'))
 
     def test_native_delivery_cancels_late_translation_after_alt_tab(self):
         from native_cfg_delivery import EMPTY

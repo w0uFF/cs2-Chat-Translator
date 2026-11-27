@@ -7,7 +7,7 @@ from tkinter import ttk, messagebox
 from chat_discovery import HOTKEYS
 from native_chat import ChatWindow
 from overlay_input import set_clickthrough
-from native_cfg_delivery import NativeConfigDelivery, BIND, SEND_KEY
+from native_cfg_delivery import NativeConfigDelivery, CONFIRM_KEYS, confirmation_binding
 
 
 class MockDelivery:
@@ -35,6 +35,7 @@ class V19ChatWindow(ChatWindow):
         self.update_process = None
         self.mock_delivery = mock_delivery
         self.native_delivery = None
+        self.native_active_key = None
         self.native_ticket = None
         self.native_blocked = False
         self.native_cleaned_path = None
@@ -70,7 +71,13 @@ class V19ChatWindow(ChatWindow):
                 self.native_hotkeys = hotkey_factory(root, self.input_api, self.on_registered_hotkey)
             except OSError:
                 self.native_hotkeys = None
-        self.native_send_button = ttk.Button(self.config, text='Enable native send test (F10)', command=self.toggle_native_delivery)
+        self.native_confirm_key=tk.StringVar(value=self.settings.native_confirm_key)
+        row=ttk.Frame(self.config);row.pack(fill='x',pady=2)
+        ttk.Label(row,text='Native send confirmation').pack(side='left')
+        self.native_key_select=ttk.Combobox(row,textvariable=self.native_confirm_key,values=('Off',*CONFIRM_KEYS),state='readonly',width=5)
+        self.native_key_select.pack(side='left',padx=5)
+        self.native_key_select.bind('<<ComboboxSelected>>',self.change_confirmation_key)
+        self.native_send_button=ttk.Button(self.config,text='Enable native send test',command=self.toggle_native_delivery)
         self.native_send_button.pack(anchor='w',pady=2)
         self.trace_focus('startup passive hotkeys' if self.native_hotkeys is None else 'startup test hotkeys')
         self.entry.bind('<KeyPress>', self.ignore_opening_key, add='+')
@@ -140,35 +147,46 @@ class V19ChatWindow(ChatWindow):
             messagebox.showerror('Updates','Could not start the update checker.',parent=self.root)
 
     def refresh_binding_help(self):
-        self.binding_help.configure(text=f'Reserve {self.all_key.get()} / {self.team_key.get()} for the translator. Rebind native CS2 chat separately. Enter translates and returns; ' + ('F10 confirms a prepared message.' if self.native_delivery and not self.native_blocked else 'copy the result for manual delivery.'))
+        self.binding_help.configure(text=f'Reserve {self.all_key.get()} / {self.team_key.get()} for the translator. Rebind native CS2 chat separately. Enter translates and returns; ' + (f'{self.native_active_key} confirms a prepared message.' if self.native_delivery and not self.native_blocked else 'copy the result for manual delivery.'))
 
     def change_send_mode(self):
         self.auto_send.set(False)
         self.status.set('Live automated delivery is unavailable in V19')
         self.save_settings()
 
+    def change_confirmation_key(self,event=None):
+        if self.native_delivery is not None:
+            self.native_confirm_key.set(self.native_active_key)
+            return
+        self.save_settings()
+
     def toggle_native_delivery(self):
         if self.native_delivery is not None:
             if not self.cancel_native_delivery():
                 return
-            self.native_delivery = None
-            self.native_blocked = False
-            self.native_send_button.configure(text='Enable native send test (F10)')
+            key=self.native_active_key
+            self.native_delivery=None;self.native_active_key=None
+            self.native_blocked=False
+            self.native_key_select.configure(state='readonly')
+            self.native_send_button.configure(text='Enable native send test')
             self.refresh_binding_help()
-            self.status.set('Native test disabled — restore your previous F10 bind in CS2')
+            self.status.set(f'Native test disabled — restore your previous {key} bind in CS2')
             return
         if self.mock_delivery is not None:
             self.status.set('Native send test unavailable in mock mode')
             return
-        if 'F10' in (self.all_key.get(),self.team_key.get()):
-            self.status.set('Reserve F10 for native confirmation first')
+        key=self.native_confirm_key.get()
+        try:
+            bind,_=confirmation_binding(key,(self.all_key.get(),self.team_key.get()))
+        except ValueError:
+            self.status.set('Choose an unused function key, distinct from chat and settings')
             return
         if not self.own_name.get().strip() or self.manual_log:
             self.status.set('Enter your exact CS2 name and use Auto detect for the log')
             return
         if not messagebox.askyesno('Native chat delivery — experimental',
-            'For a private practice session only. Reserve an unused F10 bind in CS2. '
-            'After Enter, press F10 once when the translator says Ready. No input is simulated. '
+            f'For a private practice session only. Check that {key} is unused in CS2 and restore any previous native-send bind before changing keys. '
+            f'After Enter, press {key} once when the translator says Ready. No input is simulated. '
             'A crash can leave a pending config; remove the bind and generated file before restarting the game. '
             'Continue and copy the setup command?',parent=self.settings_window):
             return
@@ -182,10 +200,13 @@ class V19ChatWindow(ChatWindow):
             self.native_delivery = None
             self.status.set('Native test unavailable — verify CS2, -condebug and cfg access')
             return
-        self.put_clipboard(BIND)
+        self.native_active_key=key
+        self.native_key_select.configure(state='disabled')
+        self.put_clipboard(bind)
         self.native_send_button.configure(text='Disable native send test')
+        self.save_settings()
         self.refresh_binding_help()
-        self.status.set('Bind command copied — check your F10 bind, then paste once in CS2 console')
+        self.status.set(f'Bind command copied — check {key}, then paste once in CS2 console')
 
     def discover_log(self):
         super().discover_log()
@@ -202,7 +223,7 @@ class V19ChatWindow(ChatWindow):
         except ValueError:
             pass
         except OSError:
-            self.status.set('Check prior native chat config before using F10')
+            self.status.set('Check prior native chat config before using native send')
 
     def cancel_native_delivery(self):
         self.native_ticket = None
@@ -211,7 +232,7 @@ class V19ChatWindow(ChatWindow):
                 self.native_delivery.cancel()
             except OSError:
                 self.native_blocked = True
-                self.status.set('Could not clear native chat config — do not press F10; remove the generated config')
+                self.status.set('Could not clear native chat config — do not press the confirmation key; remove the generated config')
                 return False
         return True
 
@@ -226,7 +247,8 @@ class V19ChatWindow(ChatWindow):
         context, hwnd = self.foreground_context()
         if (context != 'game' or not hwnd or not self.allowed() or not self.compact.get()
                 or self.settings_open or self.manual_log or not self.opt.get()
-                or 'F10' in (self.all_key.get(),self.team_key.get())):
+                or self.tray_hidden or self.native_active_key not in CONFIRM_KEYS
+                or self.native_active_key in (self.all_key.get(),self.team_key.get())):
             return None
         return (hwnd,self.input_api.pid(hwnd)) if hasattr(self.input_api,'pid') else hwnd
 
@@ -244,15 +266,15 @@ class V19ChatWindow(ChatWindow):
             self.cancel_native_delivery()
             return
         try:
-            result = delivery.poll(session,self.input_api.key_down(SEND_KEY))
+            result = delivery.poll(session,self.input_api.key_down(HOTKEYS[self.native_active_key]))
         except OSError:
             self.native_blocked = True
-            self.native_notice('Could not clear native config — do not press F10')
+            self.native_notice('Could not clear native config — do not press the confirmation key')
             return
         if result:
             self.native_notice({'expired':'Message expired — translate again',
                 'cancelled':'Pending native message cancelled',
-                'awaiting_echo':'F10 observed — waiting for your chat echo',
+                'awaiting_echo':f'{self.native_active_key} observed — waiting for your chat echo',
                 'unconfirmed':'Delivery unconfirmed — check CS2 chat; no retry'}[result])
 
     def change_draft(self,*args):
@@ -270,7 +292,7 @@ class V19ChatWindow(ChatWindow):
                 original = delivery.acknowledge(row,self.native_context())
             except OSError:
                 self.native_blocked = True
-                self.native_notice('Could not clear native config — do not press F10')
+                self.native_notice('Could not clear native config — do not press the confirmation key')
         if original is not None:
             self.echo.record(row['channel'],row['text'],original)
         super().add(row,render=render)
@@ -616,13 +638,13 @@ class V19ChatWindow(ChatWindow):
                 try:
                     if not self.native_delivery.matches_executable(self.input_api.game_executable()):
                         raise ValueError('CS2 installation changed')
-                    self.native_delivery.stage(session,mode,self.preview['display'],ticket[3],ticket[4],self.input_api.key_down(SEND_KEY))
-                    msg = 'Ready — press F10 once to send to ' + ('All Chat' if mode == 'all' else 'Team Chat')
+                    self.native_delivery.stage(session,mode,self.preview['display'],ticket[3],ticket[4],self.input_api.key_down(HOTKEYS[self.native_active_key]))
+                    msg = f'Ready — press {self.native_active_key} once to send to ' + ('All Chat' if mode == 'all' else 'Team Chat')
                 except (ValueError,UnicodeError):
                     msg = 'Native message not prepared — reopen and Copy'
                 except OSError:
                     self.native_blocked = True
-                    msg = 'Native config write failed — do not press F10'
+                    msg = 'Native config write failed — do not press the confirmation key'
         else:
             msg = 'Translation failed — draft preserved'
         self.status.set(msg)

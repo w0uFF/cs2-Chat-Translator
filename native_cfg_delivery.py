@@ -5,13 +5,17 @@ import os
 import tempfile
 import time
 import unicodedata
-from chat_discovery import log_from_executable
+from chat_discovery import log_from_executable, HOTKEYS
 
 NAME = 'multilingual_chat_pilot_pending.cfg'
 MARKER = '// Multilingual Chat Pilot: generated chat only\n'
 EMPTY = MARKER + '// No pending message\n'
-BIND = 'bind "F10" "exec multilingual_chat_pilot_pending.cfg"'
-SEND_KEY = 0x79
+CONFIRM_KEYS = tuple(f'F{i}' for i in range(1,13) if i != 9)
+
+def confirmation_binding(key, reserved=()):
+    if key not in CONFIRM_KEYS or key in reserved:
+        raise ValueError('Choose an unused confirmation key, distinct from chat and settings')
+    return f'bind "{key}" "exec {NAME}"', HOTKEYS[key]
 
 def serialize_chat(channel, text):
     """Fail closed on ambiguous command syntax; no arbitrary console commands."""
@@ -111,7 +115,7 @@ class NativeConfigDelivery:
     def stage(self, session, channel, text, original, own_name, key_down=False):
         self.cancel()
         if session is None or not own_name.strip() or key_down:
-            raise ValueError('Game session, your CS2 name and released F10 required')
+            raise ValueError('Game session, your CS2 name and released confirmation key required')
         content, text = serialize_chat(channel, text)
         self._write(content)
         self.pending = Pending(session, channel, text, original, own_name.strip(), self.clock()+self.TTL)

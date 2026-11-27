@@ -3,7 +3,7 @@ import json
 import re
 import urllib.request
 import urllib.error
-VERSION='19.4'
+VERSION='19.5'
 PAGE='https://github.com/w0uFF/cs2-Chat-Translator/releases'
 API='https://api.github.com/repos/w0uFF/cs2-Chat-Translator/releases/latest'
 def version_tuple(tag):

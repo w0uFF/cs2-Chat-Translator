@@ -17,6 +17,13 @@ class NativeConfigTests(unittest.TestCase):
         return self.delivery.stage(self.session,channel,text,'Hello','Own')
     def row(self,**changes):
         return dict({'from_log':True,'name':'Own','channel':'all','text':'Bonjour'},**changes)
+    def test_confirmation_binding_allowlist(self):
+        from native_cfg_delivery import confirmation_binding
+        self.assertEqual(confirmation_binding('F11'),('bind "F11" "exec multilingual_chat_pilot_pending.cfg"',0x7a))
+        for key in ('Off','F9','Y','F13','F10;quit'):
+            with self.assertRaises(ValueError):confirmation_binding(key)
+        with self.assertRaises(ValueError):confirmation_binding('F11',('F11','U'))
+
     def test_exact_channel_routing_and_unicode(self):
         self.stage()
         self.assertEqual(self.path.read_bytes(),(MARKER+'say "Bonjour"\n').encode())
