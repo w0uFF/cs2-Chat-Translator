@@ -113,15 +113,23 @@ class Win32Input:
     def chat_focused(self,root):
         hwnd=self.chat_hwnd(root)
         return bool(hwnd and self.u.GetForegroundWindow()==hwnd)
+    def native_chat_focus(self,root):
+        # Tk can route native keyboard focus through its top-level wrapper.
+        # Verify the actual focused HWND belongs to the chat, not an unrelated dialog.
+        wrapper=self.chat_hwnd(root)
+        focus=self.u.GetFocus()
+        return bool(wrapper and focus and (focus==wrapper or self.u.GetAncestor(focus,2)==wrapper))
     def entry_focused(self,root,entry):
-        return self.chat_focused(root) and root.focus_get() == entry and self.u.GetFocus()==entry.winfo_id()
+        return self.chat_focused(root) and self.native_chat_focus(root) and root.focus_get() == entry
     def focus_entry(self,root,entry):
-        # Only focus a mapped child in our already-foreground window.
+        # Restore native focus to our already-foreground wrapper, then let Tk
+        # route typing to the selected Entry widget. No cross-thread focus changes.
         if not self.chat_focused(root) or not entry.winfo_ismapped():return False
-        hwnd=entry.winfo_id()
-        if self.pid(hwnd)!=os.getpid():return False
-        self.u.SetFocus(hwnd)
-        return self.u.GetFocus()==hwnd
+        wrapper=self.chat_hwnd(root)
+        if not wrapper:return False
+        if not self.native_chat_focus(root):self.u.SetFocus(wrapper)
+        entry.focus_set()
+        return self.native_chat_focus(root)
     def activate_chat(self,root):
         # Normal Windows activation only; never bypass foreground restrictions.
         hwnd=self.chat_hwnd(root)

@@ -1,5 +1,6 @@
 """Exercise the real V18 UI subclass with mock foreground and translation."""
 import tempfile
+import os
 import time
 import threading
 import tkinter as tk
@@ -336,5 +337,25 @@ class Gui(unittest.TestCase):
         self.assertEqual(self.mock.records, [])
         self.assertIsNone(self.ui.sender)
         self.assertEqual(self.ui.preview['status'], 'translated')
+
+@unittest.skipUnless(os.name == 'nt', 'Win32 registration lifecycle')
+class WindowsNativeHotkeys(unittest.TestCase):
+    def test_register_unregister_real_win32_hotkeys(self):
+        from chat_send import Win32Input
+        from windows_hotkeys import WindowsChatHotkeys
+        root=tk.Tk()
+        self.addCleanup(root.destroy)
+        root.update()
+        keys=WindowsChatHotkeys(root,Win32Input(),lambda *_:None)
+        self.addCleanup(keys.close)
+        # Uncommon virtual keys avoid consuming ordinary typing on a CI desktop.
+        self.assertTrue(keys.sync({'all':0x86,'team':0x87}))
+        self.assertEqual(keys.active,{'all':0x86,'team':0x87})
+        self.assertFalse(keys.sync({}))
+        self.assertEqual(keys.active,{})
+        self.assertTrue(keys.sync({'all':0x86,'team':0x87}))
+        keys.close()
+        self.assertEqual(keys.active,{})
+        self.assertIsNone(keys.hwnd)
 
 if __name__ == '__main__': unittest.main()

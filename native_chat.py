@@ -339,6 +339,7 @@ class ChatWindow:
         self.root.update_idletasks()
         if hasattr(api,'focus_entry') and not self.composer_focused():
             api.focus_entry(self.root,self.entry)
+            self.root.update_idletasks()
         return self.composer_focused()
     def open_composer(self,hwnd):
         self.cancel_focus_check();self.notice_until=0;self.game_return=hwnd
