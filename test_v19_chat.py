@@ -50,7 +50,7 @@ class Input:
         return True
     def is_game_focused(self, hwnd): return self.fg == hwnd
     def pid(self, hwnd): return self.owner
-    def game_executable(self): return None
+    def game_executable(self): return getattr(self,'executable',None)
 
 
 class Gui(unittest.TestCase):
@@ -213,6 +213,65 @@ class Gui(unittest.TestCase):
         self.ui.native_hotkeys=Unavailable()
         self.press('Y')
         self.assertTrue(self.ui.composer_focused())
+
+    def prepare_native_test(self):
+        from native_cfg_delivery import NativeConfigDelivery
+        base=Path(self.tmp.name)/'game'
+        exe=base/'bin'/'win64'/'cs2.exe'
+        cfg=base/'csgo'/'cfg'
+        cfg.mkdir(parents=True,exist_ok=True)
+        log=cfg.parent/'console.log'
+        log.touch()
+        self.api.executable=exe
+        self.ui.mock_delivery=None
+        self.ui.own_name.set('Own')
+        self.ui.native_delivery=NativeConfigDelivery.from_executable(exe)
+        self.ui.attach_log(log)
+        return log
+
+    def test_native_delivery_uses_real_ui_translation_and_own_log_echo(self):
+        from native_cfg_delivery import EMPTY
+        log=self.prepare_native_test()
+        self.press('U');self.ui.draft.set('bonjour')
+        self.ui.enter_draft()
+        self.assertEqual(self.api.fg,42)
+        self.assertTrue(self.ui.compact.get())
+        self.assertTrue(self.bridge.started.wait(.5))
+        self.bridge.release.set();self.pump(.25)
+        delivery=self.ui.native_delivery
+        self.assertIn('say_team "Translated: bonjour"',delivery.path.read_text())
+        self.assertIn('Ready',self.ui.pending_label.cget('text'))
+        self.assertEqual(len(self.ui.rows),0)
+        # Real Tail/parse_line and echo integration; synthetic log, not actual CS2.
+        with log.open('a',encoding='utf-8') as f:
+            f.write('[TEAM] Own: Translated: bonjour\n')
+        self.pump(.2)
+        self.assertEqual(delivery.path.read_text(),EMPTY)
+        self.assertTrue(self.ui.rows[-1]['own_echo'])
+        self.assertEqual(self.ui.rows[-1]['display'],'bonjour')
+        self.assertIn('confirmed',self.ui.pending_label.cget('text'))
+
+    def test_native_delivery_cancels_late_translation_after_alt_tab(self):
+        from native_cfg_delivery import EMPTY
+        self.prepare_native_test()
+        self.press('Y');self.ui.draft.set('bonjour');self.ui.enter_draft()
+        self.assertTrue(self.bridge.started.wait(.5))
+        self.api.fg=99;self.pump(.12)
+        self.api.fg=42;self.pump(.12)
+        self.bridge.release.set();self.pump(.25)
+        self.assertEqual(self.ui.native_delivery.path.read_text(),EMPTY)
+        self.assertIsNone(self.ui.native_delivery.pending)
+
+    def test_native_delivery_disarms_after_staging_on_alt_tab(self):
+        from native_cfg_delivery import EMPTY
+        self.prepare_native_test()
+        self.press('Y');self.ui.draft.set('bonjour');self.ui.enter_draft()
+        self.assertTrue(self.bridge.started.wait(.5))
+        self.bridge.release.set();self.pump(.25)
+        self.assertIn('say "Translated: bonjour"',self.ui.native_delivery.path.read_text())
+        self.api.fg=99;self.pump(.12)
+        self.assertEqual(self.ui.native_delivery.path.read_text(),EMPTY)
+        self.assertIsNone(self.ui.native_delivery.pending)
 
     def test_settings_hint_tracks_game_and_desktop_context(self):
         self.assertEqual(self.ui.settings_hint.cget('text'),'Press F9 to open settings')

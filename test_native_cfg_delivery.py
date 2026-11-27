@@ -78,6 +78,11 @@ class NativeConfigTests(unittest.TestCase):
         (cfg.parent/'console.log').touch()
         delivery=NativeConfigDelivery.from_executable(exe)
         self.assertEqual(delivery.path,cfg.resolve()/NAME)
+        self.assertTrue(delivery.matches_executable(exe))
+        self.assertFalse(delivery.matches_executable(self.cfg/'cs2.exe'))
+        delivery.stage(self.session,'all','Bonjour','Hello','Own')
+        NativeConfigDelivery.clear_previous(exe)
+        self.assertEqual(delivery.path.read_text(),EMPTY)
         with self.assertRaises(ValueError):NativeConfigDelivery.from_executable(self.cfg/'cs2.exe')
 
 if __name__=='__main__':unittest.main()

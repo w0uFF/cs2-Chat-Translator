@@ -46,15 +46,34 @@ class NativeConfigDelivery:
     READ_GRACE = 0.18
     ECHO_GRACE = 2.0
 
-    @classmethod
-    def from_executable(cls, executable, clock=time.monotonic):
+    @staticmethod
+    def paths_from_executable(executable):
         log = log_from_executable(executable)
         if log is None or not log.is_absolute() or not log.is_file():
             raise ValueError('CS2 and its console.log must be detected; add -condebug in Steam')
         cfg = log.parent / 'cfg'
         if not cfg.is_dir() or cfg.is_symlink() or cfg.resolve().parent != log.parent.resolve():
             raise ValueError('Standard CS2 configuration directory not found')
-        return cls(cfg.resolve(), log.resolve(), clock)
+        return cfg.resolve(), log.resolve()
+
+    @classmethod
+    def from_executable(cls, executable, clock=time.monotonic):
+        cfg, log = cls.paths_from_executable(executable)
+        return cls(cfg, log, clock)
+
+    @classmethod
+    def clear_previous(cls, executable):
+        cfg, log = cls.paths_from_executable(executable)
+        path = cfg / NAME
+        if path.exists() or path.is_symlink():
+            cls(cfg, log)
+
+    def matches_executable(self, executable):
+        try:
+            cfg, log = self.paths_from_executable(executable)
+            return self.path == cfg / NAME and self.log == log
+        except (OSError, ValueError):
+            return False
 
     def __init__(self, cfg, log, clock=time.monotonic):
         self.path = Path(cfg) / NAME

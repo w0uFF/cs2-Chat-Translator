@@ -30,6 +30,7 @@ class V19ChatWindow(ChatWindow):
         self.native_delivery = None
         self.native_ticket = None
         self.native_blocked = False
+        self.native_cleaned_path = None
         self.native_hotkeys = None
         self.native_hotkey_ready = False
         self.opening_key = None
@@ -85,7 +86,7 @@ class V19ChatWindow(ChatWindow):
             self.native_blocked = False
             self.native_send_button.configure(text='Enable native send test (F10)')
             self.refresh_binding_help()
-            self.status.set('Native send test disabled')
+            self.status.set('Native test disabled — restore your previous F10 bind in CS2')
             return
         if self.mock_delivery is not None:
             self.status.set('Native send test unavailable in mock mode')
@@ -107,6 +108,7 @@ class V19ChatWindow(ChatWindow):
             self.native_delivery = NativeConfigDelivery.from_executable(executable)
             self.native_blocked = False
             self.attach_log(self.native_delivery.log)
+            self.native_cleaned_path = self.native_delivery.log
         except (OSError,ValueError,UnicodeError):
             self.native_delivery = None
             self.status.set('Native test unavailable — verify CS2, -condebug and cfg access')
@@ -115,6 +117,23 @@ class V19ChatWindow(ChatWindow):
         self.native_send_button.configure(text='Disable native send test')
         self.refresh_binding_help()
         self.status.set('Bind command copied — check your F10 bind, then paste once in CS2 console')
+
+    def discover_log(self):
+        super().discover_log()
+        # Disarm our old owned file once on discovering CS2, even when the
+        # experimental mode has not been enabled in this launch.
+        if self.native_delivery is not None or not self.input_api or not hasattr(self.input_api,'game_executable'):
+            return
+        try:
+            executable = self.input_api.game_executable()
+            _, log = NativeConfigDelivery.paths_from_executable(executable)
+            if log != self.native_cleaned_path:
+                NativeConfigDelivery.clear_previous(executable)
+                self.native_cleaned_path = log
+        except ValueError:
+            pass
+        except OSError:
+            self.status.set('Check prior native chat config before using F10')
 
     def cancel_native_delivery(self):
         self.native_ticket = None
@@ -468,6 +487,8 @@ class V19ChatWindow(ChatWindow):
                     and ticket[1] == self.native_context() and ticket[4] == self.own_name.get().strip()
                     and time.monotonic() < ticket[-1]):
                 try:
+                    if not self.native_delivery.matches_executable(self.input_api.game_executable()):
+                        raise ValueError('CS2 installation changed')
                     self.native_delivery.stage(session,mode,self.preview['display'],ticket[3],ticket[4],self.input_api.key_down(SEND_KEY))
                     msg = 'Ready — press F10 once to send to ' + ('All Chat' if mode == 'all' else 'Team Chat')
                 except (ValueError,UnicodeError):
